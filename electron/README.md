@@ -1,0 +1,1 @@
+Electron desktop entry point.
