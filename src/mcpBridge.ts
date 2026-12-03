@@ -1,4 +1,5 @@
 import {useEffect,useRef} from "react";
+import {changedRange,showAiCursor,AI_EDITOR} from "./aiCursor";
 
 // Answers requests from the MCP server (in the Electron main process): reports
 // what is open, and reflects changes made by Claude/ChatGPT in the editor.
@@ -66,12 +67,21 @@ export function useMcpBridge<N extends FileNode>(options:Options<N>){
    async function apply(event:any){
      const o=latest.current;
      if(event.kind==="changed"){
+       const path=normal(event.path);
        const existing=buffers().filter(n=>normal(n.filePath!)===normal(event.path));
        // Never overwrite something the user typed while the change was in flight
        for(const n of existing)if(!isDirty(n)){n.content=event.content;n.savedContent=event.content;}
        const busy=!!o.active&&isDirty(o.active);
        if(o.follow&&!event.quiet)show(event.path,event.content,!busy);
        o.touch();
+       if(!event.quiet){
+         const range=changedRange(event.previous??"",event.content);
+         // Wait for React to put the new text into the editor
+         if(range)setTimeout(()=>{
+           const showing=()=>{const a=latest.current.active;return !!a?.filePath&&normal(a.filePath)===path;};
+           if(showing())showAiCursor(latest.current.editorRef.current,range,AI_EDITOR.name,showing);
+         },180);
+       }
        await o.refresh();
      }else if(event.kind==="removed"){
        const gone=normal(event.path);

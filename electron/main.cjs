@@ -5,6 +5,10 @@ const path = require("path");
 const fs = require("fs");
 const fsp = fs.promises;
 const { setupMcp } = require("./mcp/index.cjs");
+const { migrateProfile } = require("./migrate.cjs");
+
+// Must run before Electron starts using the profile folder
+migrateProfile(app);
 
 const isDev = process.argv.includes("--dev");
 const terminals = new Map();
@@ -50,7 +54,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 700,
     backgroundColor: "#0b0f14",
-    title: "LocalGPT IDE",
+    title: "RYN",
     icon: path.join(__dirname, "../build/icon.png"),
     webPreferences: { contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, "preload.cjs") }
   });
@@ -62,7 +66,7 @@ function createWindow() {
     win.loadFile(indexPath).catch((err) => {
       win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(
         `<html><body style="margin:0;background:#0b0f14;color:#d7dde5;font-family:Segoe UI,Arial;padding:40px">
-        <h2>LocalGPT IDE could not load</h2>
+        <h2>RYN could not load</h2>
         <p>The production build was not found.</p>
         <p>Run <code>npm run build</code> first, then run <code>npm start</code>.</p>
         <pre>${String(err).replace(/</g,"&lt;")}</pre></body></html>`
@@ -205,7 +209,7 @@ function rebuildMenu() {
     { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { label: "Format Document", accelerator: "CmdOrCtrl+Shift+I", click: () => sendCommand("format-document") }, { label: "Format Selection", click: () => sendCommand("format-selection") }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
     { label: "View", submenu: [{ role: "reload" }, { role: "toggleDevTools" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }] },
     { label: "Terminal", submenu: [{ label: "New Terminal", click: () => sendCommand("new-terminal") }] },
-    { label: "Help", submenu: [{ label: "About LocalGPT IDE", click: () => dialog.showMessageBox({ type: "info", title: "LocalGPT IDE", message: "LocalGPT IDE", detail: "A VS Code-inspired local AI development environment." }) }] }
+    { label: "Help", submenu: [{ label: "About RYN", click: () => dialog.showMessageBox({ type: "info", title: "RYN", message: "RYN", detail: "Think. Build. Create." }) }] }
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -392,7 +396,7 @@ ipcMain.handle("terminal:start", async (event, cwd, cols, rows) => {
   const shellPath = process.platform === "win32" ? "powershell.exe" : (process.env.SHELL || "/bin/sh");
   const c = Math.max(20, Math.min(500, Number(cols) || 100));
   const r = Math.max(5, Math.min(200, Number(rows) || 30));
-  const env = { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", FORCE_COLOR: "1", TERM_PROGRAM: "LocalGPT-IDE" };
+  const env = { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", FORCE_COLOR: "1", TERM_PROGRAM: "RYN" };
   delete env.ELECTRON_RUN_AS_NODE;
   const args = process.platform === "win32" ? ["-NoLogo", "-NoExit"] : [];
   const sendData = (data) => { if (!event.sender.isDestroyed()) event.sender.send("terminal:data", id, data); };
@@ -415,7 +419,7 @@ ipcMain.handle("terminal:start", async (event, cwd, cols, rows) => {
   child.stderr.on("data", d => sendData(d.toString()));
   child.on("exit", sendExit);
   child.stdin.on("error", () => {});
-  sendData("[LocalGPT] Real terminal module not available - running in basic text mode (no colors / QR codes).\r\n");
+  sendData("[RYN] Real terminal module not available - running in basic text mode (no colors / QR codes).\r\n");
   return id;
 });
 

@@ -2,6 +2,7 @@
 const path = require("path");
 const { createMcpHost } = require("./server.cjs");
 const { createBackups } = require("./backup.cjs");
+const { createRunner } = require("./airun.cjs");
 const { setupClaude } = require("../claude/index.cjs");
 const { samePath, isInside } = require("./workspace.cjs");
 
@@ -70,7 +71,10 @@ function setupMcp({ app, BrowserWindow, ipcMain, dialog, shell, safeStorage, net
     } catch (e) { return { ok: false, error: e.message }; }
   });
 
-  setupClaude({ app, BrowserWindow, ipcMain, dialog, shell, safeStorage, net, ask, backups });
+  const runner = createRunner({ ipcMain });
+  const showActivity = (win, entry, who) => { if (!win.isDestroyed()) win.webContents.send("ai:activity", { ...entry, who }); };
+
+  setupClaude({ app, BrowserWindow, ipcMain, dialog, shell, safeStorage, net, ask, backups, runner, showActivity });
 
   const mcp = createMcpHost({
     dir: path.join(app.getPath("userData"), "mcp"),
@@ -78,6 +82,8 @@ function setupMcp({ app, BrowserWindow, ipcMain, dialog, shell, safeStorage, net
     host: {
       backups,
       source: "MCP",
+      runCommand: (command, cwd, timeoutMs) => runner.run(targetWindow(), { command, cwd, timeoutMs, who: mcp.clientName() }),
+      activity: (entry) => { try { showActivity(targetWindow(), entry, mcp.clientName()); } catch {} },
       getContext: () => ask({ type: "context" }),
       notify: (event) => ask({ type: "event", event }),
       confirmCommand,

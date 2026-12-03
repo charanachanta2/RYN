@@ -1,8 +1,8 @@
 {
-  "name": "localgpt-ide",
-  "version": "1.6.0",
+  "name": "ryn",
+  "version": "1.9.0",
   "private": true,
-  "description": "LocalGPT IDE - VS Code-style editor with real terminal and custom backgrounds.",
+  "description": "RYN - a desktop development environment that works with your AI.",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron . --dev\"",
@@ -31,11 +31,11 @@
     "vite": "^6.0.5",
     "wait-on": "^8.0.1"
   },
-  "author": "LocalGPT",
+  "author": "RYN",
   "build": {
-    "appId": "com.localgpt.ide",
-    "productName": "LocalGPT IDE",
-    "copyright": "LocalGPT",
+    "appId": "com.ryn.ide",
+    "productName": "RYN",
+    "copyright": "RYN",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -63,7 +63,7 @@
         }
       ],
       "icon": "build/icon.ico",
-      "artifactName": "LocalGPT-IDE-${version}-${target}.${ext}"
+      "artifactName": "RYN-${version}-${target}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -79,6 +79,7 @@
   "dependencies": {
     "@lydell/node-pty": "^1.2.0-beta.18",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@xterm/headless": "^5.5.0",
     "zod": "^3.25.76"
   }
 }

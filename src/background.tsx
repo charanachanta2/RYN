@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ImagePlus, X, Ban } from "lucide-react";
 
 /* ---------- Storage: photos live in IndexedDB (inside the app's user-profile folder) ---------- */
-const DB_NAME = "localgpt-ide";
+const DB_NAME = "localgpt-ide"; // pre-RYN name, kept so saved photos stay available
 const STORE = "backgrounds";
-const SETTINGS_KEY = "localgpt-bg-settings";
+const SETTINGS_KEY = "ryn-bg-settings";
 const MAX_SIDE = 2560;
 
 export type BgItem = { id: string; name: string; blob: Blob; thumb: string; accent: string; added: number };

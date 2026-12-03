@@ -12,6 +12,8 @@ import * as prettierGraphql from "prettier/plugins/graphql";
 import TerminalPane from "./TerminalPane";
 import McpPanel from "./McpPanel";
 import ClaudePanel from "./ClaudePanel";
+import AiTerminal from "./AiTerminal";
+import AiPresence from "./AiPresence";
 import {useMcpBridge} from "./mcpBridge";
 import {useBackground,BackgroundLayer,BackgroundSettings} from "./background";
 import {
@@ -25,11 +27,11 @@ type ThemeDef={id:string;name:string;monaco:string;kind:"dark"|"light"};
 
 const initial:Node[]=[
  {name:"src",type:"folder",children:[
-  {name:"main.py",type:"file",language:"python",content:'from flask import Flask\n\napp = Flask(__name__)\n\n@app.get("/")\ndef home():\n    return {"message": "Hello from LocalGPT IDE"}\n\nif __name__ == "__main__":\n    app.run(debug=True)\n'},
+  {name:"main.py",type:"file",language:"python",content:'from flask import Flask\n\napp = Flask(__name__)\n\n@app.get("/")\ndef home():\n    return {"message": "Hello from RYN"}\n\nif __name__ == "__main__":\n    app.run(debug=True)\n'},
   {name:"config.py",type:"file",language:"python",content:"PORT = 5000\nDEBUG = True\n"},
   {name:"utils.js",type:"file",language:"javascript",content:'export function greet(name) {\n  return `Hello ${name}`;\n}\n'}
  ]},
- {name:"README.md",type:"file",language:"markdown",content:"# My Project\n\nBuilt with LocalGPT IDE.\n"},
+ {name:"README.md",type:"file",language:"markdown",content:"# My Project\n\nBuilt with RYN.\n"},
  {name:"package.json",type:"file",language:"json",content:'{\n  "name": "my-project",\n  "version": "1.0.0"\n}\n'}
 ];
 
@@ -67,6 +69,8 @@ function App(){
  const [active,setActive]=useState<Node|null>(open[0]);
  const [query,setQuery]=useState("");
  const [bottom,setBottom]=useState(true);
+ const [termTab,setTermTab]=useState<"shell"|"ai">("shell");
+ const [aiRun,setAiRun]=useState<string|null>(null);
  const [sidebar,setSidebar]=useState(true);
  const [aiPanel,setAiPanel]=useState(true);
  const [zen,setZen]=useState(false);
@@ -89,7 +93,7 @@ function App(){
  const [envInfo,setEnvInfo]=useState<any>(null);
  const [envTools,setEnvTools]=useState<any[]|null>(null);
  const [envLoading,setEnvLoading]=useState(false);
- const [toolOverrides,setToolOverrides]=useState<Record<string,string>>(()=>{try{return JSON.parse(localStorage.getItem("localgpt-tool-paths")||"{}")}catch{return {}}});
+ const [toolOverrides,setToolOverrides]=useState<Record<string,string>>(()=>{try{return JSON.parse(localStorage.getItem("ryn-tool-paths")||"{}")}catch{return {}}});
  const terminalStarted=useRef(false);
  const terminalIdRef=useRef<string|null>(null);
  terminalIdRef.current=terminalId;
@@ -97,11 +101,11 @@ function App(){
  // Open tabs hold the same node objects as `active`; bump this to re-render after mutating one
  const [,setRevision]=useState(0);
  const touch=()=>setRevision(v=>v+1);
- const [mcpFollow,setMcpFollow]=useState(()=>localStorage.getItem("localgpt-mcp-follow")!=="false");
- useEffect(()=>{localStorage.setItem("localgpt-mcp-follow",String(mcpFollow));},[mcpFollow]);
- const [formatOnSave,setFormatOnSave]=useState(()=>localStorage.getItem("localgpt-format-on-save")==="true");
+ const [mcpFollow,setMcpFollow]=useState(()=>localStorage.getItem("ryn-mcp-follow")!=="false");
+ useEffect(()=>{localStorage.setItem("ryn-mcp-follow",String(mcpFollow));},[mcpFollow]);
+ const [formatOnSave,setFormatOnSave]=useState(()=>localStorage.getItem("ryn-format-on-save")==="true");
  const [extensionQuery,setExtensionQuery]=useState("");
- const [prettierEnabled,setPrettierEnabled]=useState(()=>localStorage.getItem("localgpt-prettier-enabled")!=="false");
+ const [prettierEnabled,setPrettierEnabled]=useState(()=>localStorage.getItem("ryn-prettier-enabled")!=="false");
 
  const currentTheme=themes.find(t=>t.id===themeId)||themes[0];
  const extensions=[
@@ -109,21 +113,21 @@ function App(){
    {id:"eslint",name:"ESLint",publisher:"Microsoft",description:"Linting integration placeholder.",enabled:true},
    {id:"python",name:"Python",publisher:"Microsoft",description:"Python language support. Use a Python formatter such as Black for formatting.",enabled:true},
    {id:"docker",name:"Docker",publisher:"Microsoft",description:"Dockerfile and container workflow support.",enabled:true},
-   {id:"localgpt",name:"Claude",publisher:"LocalGPT",description:"Claude assistant panel.",enabled:true}
+   {id:"claude",name:"Claude",publisher:"RYN",description:"Claude assistant panel.",enabled:true}
  ];
 
- useEffect(()=>{localStorage.setItem("localgpt-format-on-save",String(formatOnSave));},[formatOnSave]);
- useEffect(()=>{localStorage.setItem("localgpt-prettier-enabled",String(prettierEnabled));},[prettierEnabled]);
+ useEffect(()=>{localStorage.setItem("ryn-format-on-save",String(formatOnSave));},[formatOnSave]);
+ useEffect(()=>{localStorage.setItem("ryn-prettier-enabled",String(prettierEnabled));},[prettierEnabled]);
 
  useEffect(()=>{
-   const saved=localStorage.getItem("localgpt-theme");
+   const saved=localStorage.getItem("ryn-theme");
    if(saved&&themes.some(t=>t.id===saved))setThemeId(saved);
  },[]);
 
  const bgOn=bg.active;
  const bgAccent=bgOn&&bg.settings.matchAccent&&bg.selected?bg.selected.accent:"";
  useEffect(()=>{
-   localStorage.setItem("localgpt-theme",themeId);
+   localStorage.setItem("ryn-theme",themeId);
    const root=document.documentElement;
    const vars:Record<string,string>={...themeVars[themeId]};
    vars["--solid-bg"]=vars["--bg"];
@@ -426,7 +430,7 @@ function App(){
  }
  function setToolOverride(id:string,value:string){
    const next={...toolOverrides};if(value.trim())next[id]=value.trim();else delete next[id];
-   setToolOverrides(next);localStorage.setItem("localgpt-tool-paths",JSON.stringify(next));
+   setToolOverrides(next);localStorage.setItem("ryn-tool-paths",JSON.stringify(next));
    return next;
  }
  useEffect(()=>{if(activity==="settings"&&sidebar&&envTools===null&&!envLoading)void loadEnvironment();},[activity,sidebar]);
@@ -540,7 +544,7 @@ function App(){
  const clearMonacoMarkers=(monaco:any,model:any)=>{
    if(!model)return;
    try{
-     for(const owner of ["typescript","javascript","json","eslint","localgpt-clean"]){monaco.editor.setModelMarkers(model,owner,[]);}
+     for(const owner of ["typescript","javascript","json","eslint","ryn-clean"]){monaco.editor.setModelMarkers(model,owner,[]);}
    }catch{}
  };
 
@@ -786,7 +790,7 @@ function App(){
  return <div className={zen?"app zen":"app"}>
   <BackgroundLayer bg={bg}/>
   {!zen&&<header className="titlebar">
-   <div className="brand">◈ LocalGPT IDE</div><div className="workspace">{workspaceName}</div>
+   <div className="brand">◈ RYN</div><div className="workspace">{workspaceName}</div>
    <div className="top-actions">
     <button title="Toggle Sidebar (Ctrl+B)" onClick={()=>setSidebar(v=>!v)}><PanelLeft size={16}/></button>
     <button title="Claude (Ctrl+Shift+A)" onClick={()=>setAiPanel(v=>!v)}><Sparkles size={16}/></button>
@@ -828,14 +832,16 @@ function App(){
    </aside>}
    <main className="main">
     <div className="tabs">{open.map(f=><button key={f.name+String(f.filePath)} className={active===f?"tab active-tab":"tab"} onClick={()=>setActive(f)}><FileCode2 size={14}/>{f.name}{isDirty(f)&&<i className="dirty-dot" title="Unsaved changes">●</i>}<span onClick={(e)=>{e.stopPropagation();const rem=open.filter(x=>x!==f);setOpen(rem);if(active===f)setActive(rem[rem.length-1]||null)}}>×</span></button>)}</div>
-    <div className="editor"><Editor beforeMount={(monaco:any)=>{disableMonacoDiagnostics(monaco);defineThemes(monaco)}} onMount={(editor:any,monaco:any)=>{editorRef.current=editor;clearMonacoMarkers(monaco,editor.getModel());editor.onDidChangeModel(()=>clearMonacoMarkers(monaco,editor.getModel()));}} theme={currentTheme.monaco} language={active?.language||"plaintext"} value={active?.content||""} onChange={updateContent} options={{fontSize:14,lineHeight:22,minimap:{enabled:false},automaticLayout:true,tabSize:2,wordWrap:"off",smoothScrolling:true,renderLineHighlight:"line",renderValidationDecorations:"off",cursorBlinking:"smooth",cursorSmoothCaretAnimation:"on",padding:{top:10,bottom:10},scrollBeyondLastLine:false,bracketPairColorization:{enabled:true},guides:{bracketPairs:true,highlightActiveBracketPair:true,indentation:true},fontLigatures:true,stickyScroll:{enabled:true},overviewRulerLanes:0,overviewRulerBorder:false,hideCursorInOverviewRuler:true,renderWhitespace:"selection",scrollbar:{verticalScrollbarSize:10,horizontalScrollbarSize:10},glyphMargin:false,lineDecorationsWidth:12}}/></div>
+    <div className="editor"><AiPresence/><Editor beforeMount={(monaco:any)=>{disableMonacoDiagnostics(monaco);defineThemes(monaco)}} onMount={(editor:any,monaco:any)=>{editorRef.current=editor;clearMonacoMarkers(monaco,editor.getModel());editor.onDidChangeModel(()=>clearMonacoMarkers(monaco,editor.getModel()));}} theme={currentTheme.monaco} language={active?.language||"plaintext"} value={active?.content||""} onChange={updateContent} options={{fontSize:14,lineHeight:22,minimap:{enabled:false},automaticLayout:true,tabSize:2,wordWrap:"off",smoothScrolling:true,renderLineHighlight:"line",renderValidationDecorations:"off",cursorBlinking:"smooth",cursorSmoothCaretAnimation:"on",padding:{top:10,bottom:10},scrollBeyondLastLine:false,bracketPairColorization:{enabled:true},guides:{bracketPairs:true,highlightActiveBracketPair:true,indentation:true},fontLigatures:true,stickyScroll:{enabled:true},overviewRulerLanes:0,overviewRulerBorder:false,hideCursorInOverviewRuler:true,renderWhitespace:"selection",scrollbar:{verticalScrollbarSize:10,horizontalScrollbarSize:10},glyphMargin:false,lineDecorationsWidth:12}}/></div>
     {bottom&&!zen&&<div className="terminal-resize" onMouseDown={startTerminalResize} title="Drag to resize terminal"/>}
     <div className="bottom" style={{height:terminalHeight,display:(!zen&&bottom)?"flex":"none"}}>
-      <div className="bottom-head"><span><TerminalSquare size={15}/> TERMINAL <small>{terminalCwd||workspaceRoot||"Home folder"}</small></span><span className="panel-actions">
+      <div className="bottom-head"><span><button className={termTab==="shell"?"term-tab on":"term-tab"} onClick={()=>setTermTab("shell")}><TerminalSquare size={14}/> TERMINAL</button><button className={(termTab==="ai"?"term-tab on":"term-tab")+(aiRun?" live":"")} onClick={()=>setTermTab("ai")}><Sparkles size={13}/> AI TERMINAL</button> <small>{termTab==="shell"?terminalCwd||workspaceRoot||"Home folder":aiRun?"running…":""}</small></span><span className="panel-actions">
+        {aiRun&&<button className="stop-run" onClick={()=>(window as any).ide.aiRunStop(aiRun)} title="Stop the AI command">■ Stop</button>}
         <button onClick={()=>{void restartTerminal(terminalCwd||workspaceRoot||"")}} title="Restart terminal"><RotateCcw size={14}/></button>
         <button onClick={()=>setBottom(false)} title="Close terminal"><X size={14}/></button>
       </span></div>
-      <TerminalPane terminalId={terminalId} visible={!zen&&bottom} height={terminalHeight} themeKind={currentTheme.kind} colors={termColors} transparent={bgOn} onExit={(id)=>{if(id===terminalIdRef.current){setTerminalId(null);terminalStarted.current=false;}}}/>
+      <AiTerminal visible={!zen&&bottom&&termTab==="ai"} height={terminalHeight} colors={termColors} onStart={()=>{setBottom(true);setTermTab("ai");}} onRunning={setAiRun}/>
+      <TerminalPane terminalId={terminalId} visible={!zen&&bottom&&termTab==="shell"} height={terminalHeight} themeKind={currentTheme.kind} colors={termColors} transparent={bgOn} onExit={(id)=>{if(id===terminalIdRef.current){setTerminalId(null);terminalStarted.current=false;}}}/>
     </div>
    </main>
    {!zen&&<ClaudePanel hidden={!aiPanel} workspaceKey={workspaceRoots.join("|")||workspaceRoot} onClose={()=>setAiPanel(false)}/>}

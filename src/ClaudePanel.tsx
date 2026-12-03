@@ -55,7 +55,7 @@ export default function ClaudePanel({workspaceKey,onClose,hidden}:{workspaceKey:
  const undoable=new Set(backups.filter(b=>!b.restored).map(b=>b.group));
  const lastOf=(i:number)=>{const group=items[i].group;return !!group&&undoable.has(group)&&!items.slice(i+1).some(x=>x.group===group);};
 
- return <aside className="ai-panel" style={hidden?{display:"none"}:undefined}>
+ return <aside className={busy?"ai-panel claude working":"ai-panel claude"} style={hidden?{display:"none"}:undefined}>
   <div className="ai-head"><Sparkles size={18}/> Claude {status?.hasKey&&<span className="connected">●</span>}
    <button className="head-btn push" title="New chat" onClick={newChat}><Plus size={15}/></button>
    <button className={view==="access"?"head-btn on":"head-btn"} title="Access and key" onClick={()=>setView(view==="access"?"chat":"access")}><ShieldCheck size={15}/></button>
@@ -93,7 +93,7 @@ export default function ClaudePanel({workspaceKey,onClose,hidden}:{workspaceKey:
      {status.roots.length>0&&!status.grant.read&&<div className="claude-box"><b>Allow once for this folder</b><p>Lets Claude read, create, edit, delete and run commands here without asking each time. Risky commands still ask.</p><div className="tool-actions"><button onClick={()=>grant(ALL)}>Allow all</button><button onClick={()=>setView("access")}>Choose</button></div></div>}
      {!items.length&&<div className="welcome"><Sparkles size={32}/><h3>Hi, I'm Claude</h3><p>{status.roots.length?"What do you need?":"Open a folder (Ctrl+K Ctrl+O), then tell me what you need."}</p><div className="chips"><button onClick={()=>send("Look through this project and tell me what it does.")}>Explain project</button><button onClick={()=>send("Find bugs in the file I have open.")}>Find bugs</button></div></div>}
      {items.map((m,i)=>m.kind==="tool"?<div key={i}><div className={m.ok?"tool-line":"tool-line bad"} title={m.text}>{m.ok?"✓":"✗"} {m.text}</div>{lastOf(i)&&<button className="undo" disabled={busy} onClick={()=>restore({group:m.group})}><RotateCcw size={12}/> Undo all changes from this request</button>}</div>:<div key={i} className={m.kind==="you"?"msg user":"msg"}><b>{m.kind==="you"?"You":m.kind==="claude"?"Claude":"Problem"}</b><pre>{m.text}</pre></div>)}
-     {busy&&<div className="hint">Claude is working…</div>}
+     {busy&&<div className="thinking"><Sparkles size={14}/><span>Claude is working</span><i className="dots"><i/><i/><i/></i></div>}
    </>}
    <div ref={end}/>
   </div>

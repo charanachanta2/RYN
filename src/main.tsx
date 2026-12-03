@@ -23,4 +23,11 @@ import "./styles.css";
 // Use the bundled Monaco instead of downloading it from a CDN
 loader.config({ monaco });
 
+// Carry over preferences saved while the app was called LocalGPT IDE
+for (const key of Object.keys(localStorage)) {
+  if (!key.startsWith("localgpt-")) continue;
+  const next = "ryn-" + key.slice("localgpt-".length);
+  if (localStorage.getItem(next) === null) localStorage.setItem(next, localStorage.getItem(key)!);
+}
+
 createRoot(document.getElementById("root")!).render(<App/>);

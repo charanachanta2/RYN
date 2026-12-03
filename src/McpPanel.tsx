@@ -7,12 +7,12 @@ type Props={follow:boolean;setFollow:(v:boolean)=>void;workspaceRoot:string};
 
 function guides(s:Status){
  const bridge=s.bridgePath.replace(/\\/g,"/");
- const json=JSON.stringify({mcpServers:{"localgpt-ide":{command:"node",args:[bridge]}}},null,2);
+ const json=JSON.stringify({mcpServers:{"ryn":{command:"node",args:[bridge]}}},null,2);
  return [
   {id:"claude-desktop",name:"Claude Desktop",steps:"Settings → Developer → Edit Config. Add this (merge it if you already have mcpServers), then fully quit and reopen Claude.",code:json},
-  {id:"claude-code",name:"Claude Code",steps:"Run once in a terminal:",code:`claude mcp add --scope user localgpt-ide -- node "${bridge}"`},
-  {id:"codex",name:"Codex (OpenAI)",steps:"Run once in a terminal:",code:`codex mcp add localgpt-ide -- node "${bridge}"`},
-  {id:"chatgpt",name:"ChatGPT (web)",steps:"ChatGPT cannot reach your PC directly. Create a tunnel in OpenAI Platform settings, install tunnel-client, set CONTROL_PLANE_API_KEY, run these, then add a custom MCP server in ChatGPT and choose Tunnel. Check your ChatGPT plan: some allow read tools only.",code:`tunnel-client init --sample sample_mcp_stdio_local --profile localgpt-ide --tunnel-id YOUR_TUNNEL_ID --mcp-command "node '${bridge}'"\ntunnel-client run --profile localgpt-ide`},
+  {id:"claude-code",name:"Claude Code",steps:"Run once in a terminal:",code:`claude mcp add --scope user ryn -- node "${bridge}"`},
+  {id:"codex",name:"Codex (OpenAI)",steps:"Run once in a terminal:",code:`codex mcp add ryn -- node "${bridge}"`},
+  {id:"chatgpt",name:"ChatGPT (web)",steps:"ChatGPT cannot reach your PC directly. Create a tunnel in OpenAI Platform settings, install tunnel-client, set CONTROL_PLANE_API_KEY, run these, then add a custom MCP server in ChatGPT and choose Tunnel. Check your ChatGPT plan: some allow read tools only.",code:`tunnel-client init --sample sample_mcp_stdio_local --profile ryn --tunnel-id YOUR_TUNNEL_ID --mcp-command "node '${bridge}'"\ntunnel-client run --profile ryn`},
   {id:"cursor",name:"Cursor, Gemini CLI and others",steps:"Add to the client's MCP settings file:",code:json},
   {id:"http",name:"Any client that supports HTTP",steps:"Use this address and header. Keep the token private.",code:`URL: ${s.url}\nHeader: Authorization: Bearer ${s.token}`}
  ];

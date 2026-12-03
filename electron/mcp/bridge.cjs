@@ -9,7 +9,7 @@ const readline = require("readline");
 
 const read = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, name), "utf8"));
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
-const OFFLINE = "LocalGPT IDE is not reachable. Open the IDE and turn the MCP server on (plug icon in the left bar).";
+const OFFLINE = "RYN is not reachable. Open the IDE and turn the MCP server on (plug icon in the left bar).";
 
 function forward(message) {
   return new Promise((resolve, reject) => {
@@ -42,7 +42,7 @@ async function onMessage(message) {
     if (!isRequest) return;
     const ok = (result) => send({ jsonrpc: "2.0", id: message.id, result });
     // Stay usable while the IDE is closed, so the client does not need a restart later
-    if (message.method === "initialize") return ok({ protocolVersion: message.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "localgpt-ide", version: "offline" } });
+    if (message.method === "initialize") return ok({ protocolVersion: message.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "ryn", version: "offline" } });
     if (message.method === "ping") return ok({});
     if (message.method === "tools/list") { try { return ok({ tools: read("tools.json") }); } catch {} }
     if (message.method === "tools/call") return ok({ content: [{ type: "text", text: `${OFFLINE} (${e.message})` }], isError: true });

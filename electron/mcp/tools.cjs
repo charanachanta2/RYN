@@ -99,11 +99,15 @@ function registerTools(server, host) {
   function tool(name, description, inputSchema, annotations, handler) {
     server.registerTool(name, { description, inputSchema, annotations }, async (args) => {
       const target = args.path || args.from || args.command || args.query || "";
+      const activity = crypto.randomUUID();
+      host.activity?.({ id: activity, phase: "start", tool: name, target: String(target) });
       try {
         const text = await handler(args);
+        host.activity?.({ id: activity, phase: "end", tool: name, target: String(target), ok: true });
         host.log({ tool: name, target, ok: true });
         return { content: [{ type: "text", text }] };
       } catch (e) {
+        host.activity?.({ id: activity, phase: "end", tool: name, target: String(target), ok: false });
         host.log({ tool: name, target, ok: false, error: e.message });
         return { content: [{ type: "text", text: e.message }], isError: true };
       }
@@ -112,7 +116,7 @@ function registerTools(server, host) {
   const readOnly = { readOnlyHint: true, openWorldHint: false };
   const writes = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
-  tool("get_workspace", "Show what the user has open in LocalGPT IDE: workspace folders, the active file, the current selection, unsaved files and permissions. Call this first.", {}, readOnly, async () => {
+  tool("get_workspace", "Show what the user has open in RYN: workspace folders, the active file, the current selection, unsaved files and permissions. Call this first.", {}, readOnly, async () => {
     const ctx = await context();
     const settings = host.getSettings();
     return JSON.stringify({
@@ -169,11 +173,12 @@ function registerTools(server, host) {
       const at = await locate(a.path);
       refuseIfUnsaved(at.ctx, at.abs);
       const existed = fs.existsSync(at.abs);
+      const previousText = existed ? await readText(at.abs, at.rel).catch(() => "") : "";
       const before = await host.backups.keep(at.abs);
       await fsp.mkdir(path.dirname(at.abs), { recursive: true });
       await fsp.writeFile(at.abs, a.content, "utf8");
       record(`${existed ? "Edited" : "Created"} ${at.rel}`, { items: [{ path: at.abs, before, after: await host.backups.hashOf(at.abs) }] });
-      await host.notify({ kind: "changed", path: at.abs, content: a.content });
+      await host.notify({ kind: "changed", path: at.abs, content: a.content, previous: previousText });
       return `${existed ? "Updated" : "Created"} ${at.rel} (${a.content.split("\n").length} lines).`;
     });
 
@@ -193,7 +198,7 @@ function registerTools(server, host) {
       const before = await host.backups.keep(at.abs);
       await fsp.writeFile(at.abs, next, "utf8");
       record(`Edited ${at.rel}`, { items: [{ path: at.abs, before, after: await host.backups.hashOf(at.abs) }] });
-      await host.notify({ kind: "changed", path: at.abs, content: next });
+      await host.notify({ kind: "changed", path: at.abs, content: next, previous: text });
       return `Edited ${at.rel} (${parts.length - 1} replacement${parts.length > 2 ? "s" : ""}).`;
     });
 
@@ -249,7 +254,7 @@ function registerTools(server, host) {
     return `Opened ${at.rel}.`;
   });
 
-  tool("run_command", "Run a single-line shell command (PowerShell on Windows) in the workspace and return its output. The user may be asked to approve it. Files it changes are backed up where possible. Not for long-running servers.",
+  tool("run_command", "Run a single-line shell command (PowerShell on Windows) in the workspace, shown live in the IDE's AI Terminal, and return its output. The user may be asked to approve it. Files it changes are backed up where possible. Not for long-running servers.",
     { command: z.string().min(1).max(1000), cwd: z.string().optional(), timeout_seconds: z.number().int().min(1).max(300).optional() }, { ...writes, openWorldHint: true }, async (a) => {
       if (!host.getSettings().commands) throw new Error("Running commands is turned off. The user can enable it in the IDE's MCP panel.");
       // Line breaks / control characters could hide part of a command in the approval box
@@ -257,7 +262,8 @@ function registerTools(server, host) {
       const at = await locate(a.cwd);
       if (!(await host.confirmCommand(a.command, at.abs))) throw new Error("The user did not approve this command.");
       const finish = await checkpoint(at.root, host.backups);
-      const result = await runShell(a.command, at.abs, (a.timeout_seconds || 60) * 1000);
+      const timeout = (a.timeout_seconds || 60) * 1000;
+      const result = await (host.runCommand ? host.runCommand(a.command, at.abs, timeout) : runShell(a.command, at.abs, timeout));
       const changes = await finish();
       if (changes.items.length) record(`Command: ${a.command.slice(0, 60)} (${changes.items.length} file${changes.items.length > 1 ? "s" : ""})`, { items: changes.items });
       for (const item of changes.items.slice(0, 30)) {

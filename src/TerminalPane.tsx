@@ -174,7 +174,7 @@ export default function TerminalPane({ terminalId, visible, height, themeKind, c
     return () => clearTimeout(t);
   }, [visible, height]);
 
-  return <div className="xterm-wrap" onClick={() => termRef.current?.focus()}>
+  return <div className="xterm-wrap" style={{ display: visible ? undefined : "none" }} onClick={() => termRef.current?.focus()}>
     <div className="xterm-host" ref={hostRef} />
   </div>;
 }

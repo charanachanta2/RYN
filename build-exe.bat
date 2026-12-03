@@ -1,5 +1,5 @@
 @echo off
-echo === LocalGPT IDE : building Windows installer ===
+echo === RYN : building Windows installer ===
 call npm install
 if errorlevel 1 goto fail
 call npm run dist

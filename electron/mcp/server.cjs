@@ -10,7 +10,7 @@ const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { InMemoryTransport } = require("@modelcontextprotocol/sdk/inMemory.js");
 const { registerTools } = require("./tools.cjs");
 
-const INSTRUCTIONS = "You are connected to LocalGPT IDE, the user's code editor. Call get_workspace first. Make changes with edit_file or write_file so the user sees them live. Paths are relative to the first workspace folder.";
+const INSTRUCTIONS = "You are connected to RYN, the user's code editor. Call get_workspace first. Make changes with edit_file or write_file so the user sees them live. Paths are relative to the first workspace folder.";
 const MAX_BODY = 8 * 1024 * 1024;
 
 function createMcpHost({ dir, version, host }) {
@@ -20,6 +20,7 @@ function createMcpHost({ dir, version, host }) {
   try { settings = { ...defaults, ...JSON.parse(fs.readFileSync(configFile, "utf8")) }; } catch {}
   let httpServer = null;
   let error = "";
+  let client = "Claude";
 
   function persist() {
     fs.mkdirSync(dir, { recursive: true });
@@ -27,7 +28,7 @@ function createMcpHost({ dir, version, host }) {
   }
 
   function buildServer() {
-    const server = new McpServer({ name: "localgpt-ide", version }, { instructions: INSTRUCTIONS });
+    const server = new McpServer({ name: "ryn", version }, { instructions: INSTRUCTIONS });
     registerTools(server, { ...host, getSettings: () => settings });
     return server;
   }
@@ -70,6 +71,10 @@ function createMcpHost({ dir, version, host }) {
     }
     let body;
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return reply(400, "Invalid JSON"); }
+    if (body?.method === "initialize") {
+      const name = String(body.params?.clientInfo?.name || "");
+      client = /claude/i.test(name) ? "Claude" : /codex|openai|chatgpt/i.test(name) ? "ChatGPT" : name.slice(0, 30) || "AI";
+    }
     const server = buildServer();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => { transport.close(); server.close(); });
@@ -134,7 +139,7 @@ function createMcpHost({ dir, version, host }) {
     return queue;
   }
 
-  return { start, stop, status, update };
+  return { start, stop, status, update, clientName: () => client };
 }
 
 module.exports = { createMcpHost };

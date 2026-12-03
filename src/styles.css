@@ -208,3 +208,61 @@ footer span+span{margin-left:0}
 .backup small{display:block;color:var(--muted)}
 .full-access{font-size:10px;color:var(--muted);padding:3px 12px;border-top:1px solid var(--border)}
 .msg pre{word-break:break-word}
+
+/* AI terminal */
+.term-tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font:inherit;display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 6px;cursor:pointer;position:relative}
+.term-tab.on{color:var(--text);border-bottom-color:var(--accent)}
+.term-tab.live:after{content:"";width:7px;height:7px;border-radius:50%;background:#d97757;animation:ai-pulse 1.1s ease-out infinite}
+.bottom-head .panel-actions .stop-run{width:auto;padding:2px 8px;color:#ff8787;border:1px solid #ff8787;border-radius:4px;font-size:11px}
+.ai-terminal{flex:1;min-height:0;background:var(--input);padding:6px 0 0 10px;overflow:hidden}
+.ai-terminal>div{width:100%;height:100%}
+
+/* AI cursor and changed lines */
+.ai-cursor{pointer-events:none;width:2px;height:18px;background:#d97757;box-shadow:0 0 10px 2px #d9775799;animation:ai-blink .8s steps(2,start) infinite;transition:opacity .8s;z-index:20}
+.ai-cursor span{position:absolute;left:0;bottom:17px;white-space:nowrap;background:linear-gradient(110deg,#d97757,#b45fd1);color:#fff;font:600 11px/16px system-ui,sans-serif;padding:1px 8px;border-radius:8px 8px 8px 0;animation:ai-float 1.4s ease-in-out infinite}
+.ai-cursor.leaving{opacity:0}
+.ai-line{background:linear-gradient(90deg,#d9775733,#b45fd11f 60%,transparent)}
+.ai-line-live{background:linear-gradient(90deg,transparent,#d9775766,#b45fd155,transparent);background-size:200% 100%;animation:ai-sweep .7s linear infinite}
+.ai-line-fade{animation:ai-out .9s forwards}
+.ai-gutter{border-left:3px solid #d97757;margin-left:4px}
+
+/* "Claude is editing" badge */
+.ai-presence{position:absolute;top:10px;right:26px;z-index:30;display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;font-size:12px;color:var(--text);background:linear-gradient(var(--panel),var(--panel)) padding-box,linear-gradient(110deg,#d97757,#b45fd1,#5b8def,#d97757) border-box;border:1.5px solid transparent;background-size:100% 100%,300% 100%;box-shadow:0 6px 24px #0006,0 0 18px #d9775744;animation:ai-drop .3s cubic-bezier(.2,1.4,.4,1),ai-border 2.4s linear infinite;pointer-events:none}
+.ai-presence svg{color:#d97757;animation:ai-spin 2.2s ease-in-out infinite}
+.ai-presence em{font-style:normal;color:var(--accent)}
+.ai-presence.done svg{color:#4cc38a;animation:none}
+.ai-presence.failed svg{color:#e5736a;animation:none}
+.dots{display:inline-flex;gap:3px}
+.dots i{width:4px;height:4px;border-radius:50%;background:#d97757;animation:ai-dot 1s ease-in-out infinite}
+.dots i:nth-child(2){animation-delay:.15s}
+.dots i:nth-child(3){animation-delay:.3s}
+
+/* Claude panel motion */
+.ai-panel.claude{position:relative}
+.ai-panel.claude.working:before{content:"";position:absolute;inset:0;pointer-events:none;z-index:5;padding:2px;background:linear-gradient(120deg,#d97757,#b45fd1,#5b8def,#d97757);background-size:300% 300%;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:ai-border 2.4s linear infinite}
+.claude .msg,.claude .claude-box,.claude .undo{animation:ai-rise .35s cubic-bezier(.2,1,.4,1)}
+.claude .tool-line{animation:ai-slide .3s ease-out}
+.claude .welcome>svg{color:#d97757;animation:ai-float 2.6s ease-in-out infinite,ai-glow 2.6s ease-in-out infinite}
+.claude .ai-head>svg{color:#d97757}
+.claude.working .ai-head>svg{animation:ai-spin 2.2s ease-in-out infinite}
+.claude .composer button{transition:transform .15s,filter .15s}
+.claude .composer button:hover{transform:translateY(-1px) scale(1.04);filter:brightness(1.12)}
+.thinking{display:flex;align-items:center;gap:8px;font-size:12px;margin:10px 0}
+.thinking svg{color:#d97757;animation:ai-spin 2.2s ease-in-out infinite}
+.thinking span{background:linear-gradient(90deg,var(--muted) 30%,var(--text) 50%,var(--muted) 70%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ai-sweep 1.6s linear infinite}
+.tabs .active-tab{animation:ai-tab .35s ease-out}
+
+@keyframes ai-pulse{from{box-shadow:0 0 0 0 #d97757cc}to{box-shadow:0 0 0 7px #d9775700}}
+@keyframes ai-blink{50%{opacity:.45}}
+@keyframes ai-float{50%{transform:translateY(-3px)}}
+@keyframes ai-glow{50%{filter:drop-shadow(0 0 10px #d97757)}}
+@keyframes ai-sweep{from{background-position:200% 0}to{background-position:-200% 0}}
+@keyframes ai-border{from{background-position:0 0,0 0}to{background-position:0 0,300% 0}}
+@keyframes ai-out{to{background:transparent}}
+@keyframes ai-drop{from{opacity:0;transform:translateY(-12px) scale(.9)}}
+@keyframes ai-rise{from{opacity:0;transform:translateY(10px)}}
+@keyframes ai-slide{from{opacity:0;transform:translateX(-10px)}}
+@keyframes ai-spin{50%{transform:rotate(180deg) scale(1.2)}to{transform:rotate(360deg)}}
+@keyframes ai-dot{50%{transform:translateY(-4px)}}
+@keyframes ai-tab{from{box-shadow:inset 0 -12px 18px -10px var(--accent)}}
+@media (prefers-reduced-motion:reduce){.ai-cursor,.ai-cursor span,.ai-line-live,.ai-presence,.ai-presence svg,.dots i,.claude *,.ai-panel.claude:before,.thinking *,.term-tab:after,.tabs .active-tab{animation:none!important}}
