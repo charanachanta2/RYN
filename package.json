@@ -1,6 +1,6 @@
 {
   "name": "ryn",
-  "version": "1.9.0",
+  "version": "2.0.0",
   "private": true,
   "description": "RYN - a desktop development environment that works with your AI.",
   "main": "electron/main.cjs",
@@ -10,6 +10,7 @@
     "start": "electron .",
     "preview": "vite preview",
     "dist": "vite build && electron-builder --win",
+    "dist:appx": "vite build && electron-builder --win appx --x64",
     "pack": "vite build && electron-builder --win --dir"
   },
   "devDependencies": {
@@ -60,21 +61,42 @@
           "arch": [
             "x64"
           ]
+        },
+        {
+          "target": "appx",
+          "arch": [
+            "x64"
+          ]
         }
       ],
-      "icon": "build/icon.ico",
-      "artifactName": "RYN-${version}-${target}.${ext}"
+      "icon": "build/icon.ico"
+    },
+    "appx": {
+      "identityName": "CharanAchanta.RYN",
+      "publisher": "CN=CACA070A-FA35-4C9E-82F9-F3177823FAC6",
+      "publisherDisplayName": "Charan Achanta",
+      "displayName": "RYN",
+      "applicationId": "RYN",
+      "backgroundColor": "transparent",
+      "languages": [
+        "en-US"
+      ],
+      "artifactName": "RYN-${version}-appx.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "artifactName": "RYN-${version}-setup.${ext}"
     },
     "asarUnpack": [
       "node_modules/@lydell/**"
-    ]
+    ],
+    "portable": {
+      "artifactName": "RYN-${version}-portable.${ext}"
+    }
   },
   "dependencies": {
     "@lydell/node-pty": "^1.2.0-beta.18",

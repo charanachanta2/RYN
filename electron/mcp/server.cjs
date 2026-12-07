@@ -13,7 +13,7 @@ const { registerTools } = require("./tools.cjs");
 const INSTRUCTIONS = "You are connected to RYN, the user's code editor. Call get_workspace first. Make changes with edit_file or write_file so the user sees them live. Paths are relative to the first workspace folder.";
 const MAX_BODY = 8 * 1024 * 1024;
 
-function createMcpHost({ dir, version, host }) {
+function createMcpHost({ dir, version, host, account, onState }) {
   const configFile = path.join(dir, "config.json");
   const defaults = { enabled: false, port: 39117, token: "", access: "read", commands: false };
   let settings = { ...defaults };
@@ -48,10 +48,23 @@ function createMcpHost({ dir, version, host }) {
     fs.writeFileSync(path.join(dir, "tools.json"), JSON.stringify(tools));
   }
 
-  function authorized(req) {
+  function hasStaticToken(req) {
     const expected = Buffer.from(`Bearer ${settings.token}`);
     const given = Buffer.from(String(req.headers.authorization || ""));
     return !!settings.token && given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  }
+
+  // A LocalGPT sign-in (lgs_...) is accepted when it belongs to the account signed in to RYN.
+  // Returns "ok", "signed-out" (RYN has nobody signed in), "invalid" or "different".
+  async function checkAccountToken(req) {
+    const header = String(req.headers.authorization || "");
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+    if (!token.startsWith("lgs_") || !account) return "invalid";
+    const mine = account.accountId();
+    if (!mine) return "signed-out";
+    const caller = await account.accountOfCaller(token);
+    if (!caller) return "invalid";
+    return caller === mine ? "ok" : "different";
   }
 
   async function handle(req, res) {
@@ -59,8 +72,20 @@ function createMcpHost({ dir, version, host }) {
     // Browsers send Origin; refusing it (and foreign Host names) blocks web pages and DNS rebinding
     const hostName = String(req.headers.host || "").replace(/:\d+$/, "");
     if (req.headers.origin || !["127.0.0.1", "localhost"].includes(hostName)) return reply(403, "Forbidden");
-    if (new URL(req.url, "http://localhost").pathname !== "/mcp") return reply(404, "Not found");
-    if (!authorized(req)) return reply(401, "Missing or wrong token");
+    const pathname = new URL(req.url, "http://localhost").pathname;
+    if (pathname === "/health" && req.method === "GET") {
+      // An opaque account id and the write switch only: LocalGPT compares them with its own.
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ status: "ok", service: "ryn-ide", account: account ? account.accountId() : null, write: settings.access === "write" }));
+    }
+    if (pathname !== "/mcp") return reply(404, "Not found");
+    if (!hasStaticToken(req)) {
+      const verdict = await checkAccountToken(req);
+      if (verdict === "signed-out") return reply(401, "Nobody is signed in to RYN. Sign in with your LocalGPT username.");
+      if (verdict === "different") return reply(403, "RYN is signed in to a different account.");
+      if (verdict !== "ok") return reply(401, "Missing or wrong token");
+      client = "LocalGPT";
+    }
     if (req.method !== "POST") return reply(405, "Method not allowed");
     const chunks = [];
     let size = 0;
@@ -83,6 +108,7 @@ function createMcpHost({ dir, version, host }) {
   }
 
   function stop() {
+    if (onState) onState(null);
     return new Promise((resolve) => {
       if (!httpServer) return resolve();
       const closing = httpServer;
@@ -108,6 +134,7 @@ function createMcpHost({ dir, version, host }) {
         next.listen(settings.port, "127.0.0.1", resolve);
       });
       httpServer = next;
+      if (onState) onState(`http://127.0.0.1:${settings.port}/mcp`);
     } catch (e) {
       error = e.code === "EADDRINUSE" ? `Port ${settings.port} is already in use (is another copy of the IDE running?). Pick another port.` : e.message;
     }

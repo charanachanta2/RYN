@@ -51,6 +51,7 @@ export default function McpPanel({follow,setFollow,workspaceRoot}:Props){
 
   <div className="set-title">Permissions</div>
   <div className="extension-settings"><label><input type="checkbox" checked={status.access==="write"} onChange={e=>update({access:e.target.checked?"write":"read"})}/> Allow creating, editing and deleting files</label></div>
+  <div className="hint">LocalGPT can save files here too when you are signed in with the same account (Account tab) and file changes are allowed.</div>
   <div className="extension-settings"><label><input type="checkbox" checked={status.commands} onChange={e=>update({commands:e.target.checked})}/> Allow commands (you approve each one)</label></div>
   <div className="extension-settings"><label><input type="checkbox" checked={follow} onChange={e=>setFollow(e.target.checked)}/> Open files as the AI changes them</label></div>
 

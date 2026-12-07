@@ -5,8 +5,9 @@ const { createBackups } = require("./backup.cjs");
 const { createRunner } = require("./airun.cjs");
 const { setupClaude } = require("../claude/index.cjs");
 const { samePath, isInside } = require("./workspace.cjs");
+const { announceMcp } = require("../account/index.cjs");
 
-function setupMcp({ app, BrowserWindow, ipcMain, dialog, shell, safeStorage, net }) {
+function setupMcp({ app, BrowserWindow, ipcMain, dialog, shell, safeStorage, net, account }) {
   const pending = new Map();
   let nextId = 0;
   let lastFocused = null;
@@ -79,6 +80,8 @@ function setupMcp({ app, BrowserWindow, ipcMain, dialog, shell, safeStorage, net
   const mcp = createMcpHost({
     dir: path.join(app.getPath("userData"), "mcp"),
     version: app.getVersion(),
+    account,
+    onState: (url) => announceMcp(url),
     host: {
       backups,
       source: "MCP",

@@ -8,7 +8,7 @@ type Backup={id:string;group:string;time:number;label:string;source:string;resto
 
 const ALL:Grant={read:true,edit:true,remove:true,commands:"auto"};
 
-export default function ClaudePanel({workspaceKey,onClose,hidden}:{workspaceKey:string;onClose:()=>void;hidden:boolean}){
+export default function ClaudePanel({workspaceKey,onClose,hidden,onSwitch,onPrompt}:{workspaceKey:string;onClose:()=>void;hidden:boolean;onSwitch?:()=>void;onPrompt?:()=>void}){
  const api=(window as any).ide;
  const [status,setStatus]=useState<Status|null>(null);
  const [items,setItems]=useState<Item[]>([]);
@@ -35,6 +35,7 @@ export default function ClaudePanel({workspaceKey,onClose,hidden}:{workspaceKey:
  async function send(text=input){
    const message=text.trim();
    if(!message||busy||!status?.hasKey)return;
+   onPrompt?.();
    setInput("");setBusy(true);setView("chat");setItems(l=>[...l,{kind:"you",text:message}]);
    try{const r=await api.claudeSend(message);if(!r.ok)setItems(l=>[...l,{kind:"error",text:r.error}]);}
    catch(e:any){setItems(l=>[...l,{kind:"error",text:String(e?.message||e)}]);}
@@ -60,6 +61,7 @@ export default function ClaudePanel({workspaceKey,onClose,hidden}:{workspaceKey:
    <button className="head-btn push" title="New chat" onClick={newChat}><Plus size={15}/></button>
    <button className={view==="access"?"head-btn on":"head-btn"} title="Access and key" onClick={()=>setView(view==="access"?"chat":"access")}><ShieldCheck size={15}/></button>
    <button className={view==="history"?"head-btn on":"head-btn"} title="Restore changes" onClick={()=>{setView(view==="history"?"chat":"history");void loadBackups();}}><History size={15}/></button>
+   {onSwitch&&<button className="head-btn" title="Ask LocalGPT a question instead (uses a LocalGPT API key)" onClick={onSwitch}>LocalGPT</button>}
    <button className="head-btn" title="Close" onClick={onClose}><X size={14}/></button>
   </div>
   {notice&&<div className="create-error">{notice}</div>}

@@ -1,30 +1,72 @@
-import React,{useEffect,useMemo,useRef,useState} from "react";
-import Editor from "@monaco-editor/react";
-import * as prettier from "prettier/standalone";
-import * as prettierBabel from "prettier/plugins/babel";
-import * as prettierEstree from "prettier/plugins/estree";
-import * as prettierTypescript from "prettier/plugins/typescript";
-import * as prettierPostcss from "prettier/plugins/postcss";
-import * as prettierHtml from "prettier/plugins/html";
-import * as prettierMarkdown from "prettier/plugins/markdown";
-import * as prettierYaml from "prettier/plugins/yaml";
-import * as prettierGraphql from "prettier/plugins/graphql";
-import TerminalPane from "./TerminalPane";
-import McpPanel from "./McpPanel";
-import ClaudePanel from "./ClaudePanel";
-import AiTerminal from "./AiTerminal";
+import React,{Suspense,lazy,useCallback,useEffect,useMemo,useRef,useState} from "react";
 import AiPresence from "./AiPresence";
+import Switch from "./Switch";
+import BadgesPanel,{BadgeToasts,ProgressChip} from "./BadgesPanel";
+import type {Cmd} from "./CommandPalette";
+import type {LiveState,LiveLog} from "./LivePreview";
+import WelcomeScreen from "./WelcomeScreen";
+import SettingsExtras from "./SettingsExtras";
+import {themes,themeVars,registerThemes,onColor} from "./themes";
+import {usePrefs,useMonacoOptions} from "./prefs";
+import {ProgressTracker,BadgeDef,emptyProgress} from "./progress";
+import {LEGAL_VERSION} from "./legal";
 import {useMcpBridge} from "./mcpBridge";
 import {useBackground,BackgroundLayer,BackgroundSettings} from "./background";
 import {
   FileCode2,Search,GitBranch,Play,Settings,TerminalSquare,Bot,ChevronDown,ChevronRight,
   Plus,Save,PanelLeft,Command,Send,Files,Boxes,Bug,MoreHorizontal,Palette,Maximize2,
-  Minimize2, X, FolderOpen, Image as ImageIcon, RotateCcw, Monitor, Columns2, FilePlus, FolderPlus, RefreshCw, ChevronsDownUp, Folder, Copy, CheckCircle2, XCircle, Plug, Sparkles
+  Minimize2, X, FolderOpen, Image as ImageIcon, RotateCcw, Monitor, Columns2, FilePlus, FolderPlus, RefreshCw, ChevronsDownUp, Folder, Copy, CheckCircle2, XCircle, Plug, Sparkles, Trophy, Radio
 } from "lucide-react";
 
-type Node={name:string;type:"folder"|"file";children?:Node[];language?:string;content?:string;filePath?:string;savedContent?:string};
-type ThemeDef={id:string;name:string;monaco:string;kind:"dark"|"light"};
+// Everything below is split into separate files that load in the background after the window is already showing,
+// so the first screen appears quickly. Each one renders nothing until its code arrives (a few milliseconds).
+const lz=(load:()=>Promise<{default:React.ComponentType<any>}>)=>{
+  const C=lazy(load);
+  return (props:any)=><Suspense fallback={null}><C {...props}/></Suspense>;
+};
+const TerminalPane=lz(()=>import("./TerminalPane"));
+const AiTerminal=lz(()=>import("./AiTerminal"));
+const McpPanel=lz(()=>import("./McpPanel"));
+const ClaudePanel=lz(()=>import("./ClaudePanel"));
+const LocalGptPanel=lz(()=>import("./LocalGptPanel"));
+const LegalModal=lz(()=>import("./LegalModal"));
+const CommandPalette=lz(()=>import("./CommandPalette"));
+const SearchPanel=lz(()=>import("./SearchPanel"));
+const LivePreview=lz(()=>import("./LivePreview"));
 
+// Monaco is large: it loads the first time a file is shown, so the window opens straight away.
+const Editor=lazy(()=>import("./EditorImpl"));
+
+// Prettier and its plugins are loaded only when you format something.
+const prettierPlugins:Record<string,{parser:string;load:()=>Promise<any[]>}>={
+  javascript:{parser:"babel",load:async()=>[await import("prettier/plugins/babel"),await import("prettier/plugins/estree")]},
+  typescript:{parser:"typescript",load:async()=>[await import("prettier/plugins/typescript"),await import("prettier/plugins/estree")]},
+  json:{parser:"json",load:async()=>[await import("prettier/plugins/babel"),await import("prettier/plugins/estree")]},
+  css:{parser:"css",load:async()=>[await import("prettier/plugins/postcss")]},
+  scss:{parser:"scss",load:async()=>[await import("prettier/plugins/postcss")]},
+  less:{parser:"less",load:async()=>[await import("prettier/plugins/postcss")]},
+  html:{parser:"html",load:async()=>[await import("prettier/plugins/html")]},
+  markdown:{parser:"markdown",load:async()=>[await import("prettier/plugins/markdown")]},
+  yaml:{parser:"yaml",load:async()=>[await import("prettier/plugins/yaml")]},
+  graphql:{parser:"graphql",load:async()=>[await import("prettier/plugins/graphql")]}
+};
+
+// Drag a divider: one update per animation frame, cursor locked, iframes/terminal can't swallow the mouse.
+function dragDivider(e:React.MouseEvent,cursor:string,onMove:(dx:number,dy:number)=>void,onDone?:()=>void){
+  e.preventDefault();
+  const sx=e.clientX,sy=e.clientY;let raf=0,lx=sx,ly=sy;
+  document.body.classList.add("is-resizing");document.body.style.setProperty("--resize-cursor",cursor);
+  const move=(ev:MouseEvent)=>{lx=ev.clientX;ly=ev.clientY;if(!raf)raf=requestAnimationFrame(()=>{raf=0;onMove(lx-sx,ly-sy);});};
+  const up=()=>{
+    window.removeEventListener("mousemove",move);window.removeEventListener("mouseup",up);window.removeEventListener("blur",up);
+    if(raf)cancelAnimationFrame(raf);onMove(lx-sx,ly-sy);
+    document.body.classList.remove("is-resizing");document.body.style.removeProperty("--resize-cursor");onDone&&onDone();
+  };
+  window.addEventListener("mousemove",move);window.addEventListener("mouseup",up);window.addEventListener("blur",up);
+}
+const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
+
+type Node={name:string;type:"folder"|"file";children?:Node[];language?:string;content?:string;filePath?:string;savedContent?:string};
 const initial:Node[]=[
  {name:"src",type:"folder",children:[
   {name:"main.py",type:"file",language:"python",content:'from flask import Flask\n\napp = Flask(__name__)\n\n@app.get("/")\ndef home():\n    return {"message": "Hello from RYN"}\n\nif __name__ == "__main__":\n    app.run(debug=True)\n'},
@@ -35,53 +77,29 @@ const initial:Node[]=[
  {name:"package.json",type:"file",language:"json",content:'{\n  "name": "my-project",\n  "version": "1.0.0"\n}\n'}
 ];
 
-const themes:ThemeDef[]=[
- {id:"midnight",name:"Midnight",monaco:"local-midnight",kind:"dark"},
- {id:"dracula",name:"Dracula",monaco:"local-dracula",kind:"dark"},
- {id:"one-dark",name:"One Dark",monaco:"local-one-dark",kind:"dark"},
- {id:"nord",name:"Nord",monaco:"local-nord",kind:"dark"},
- {id:"tokyo",name:"Tokyo Night",monaco:"local-tokyo",kind:"dark"},
- {id:"monokai",name:"Monokai",monaco:"local-monokai",kind:"dark"},
- {id:"gruvbox",name:"Gruvbox",monaco:"local-gruvbox",kind:"dark"},
- {id:"catppuccin",name:"Catppuccin Mocha",monaco:"local-catppuccin",kind:"dark"},
- {id:"solarized",name:"Solarized Light",monaco:"local-solarized",kind:"light"},
- {id:"github",name:"GitHub Light",monaco:"local-github",kind:"light"},
- {id:"paper",name:"Paper Light",monaco:"local-paper",kind:"light"}
-];
-
-const themeVars:Record<string,Record<string,string>>={
- midnight:{"--bg":"#0b0f14","--panel":"#11161d","--panel2":"#0e1319","--border":"#242b35","--text":"#d7dde5","--muted":"#8d98a6","--accent":"#65a7ff","--input":"#0b0f14"},
- dracula:{"--bg":"#282a36","--panel":"#21222c","--panel2":"#191a21","--border":"#44475a","--text":"#f8f8f2","--muted":"#a9adc1","--accent":"#bd93f9","--input":"#191a21"},
- "one-dark":{"--bg":"#282c34","--panel":"#21252b","--panel2":"#181a1f","--border":"#3a4048","--text":"#abb2bf","--muted":"#7f848e","--accent":"#61afef","--input":"#181a1f"},
- nord:{"--bg":"#2e3440","--panel":"#3b4252","--panel2":"#242933","--border":"#4c566a","--text":"#eceff4","--muted":"#a7b1c2","--accent":"#88c0d0","--input":"#242933"},
- tokyo:{"--bg":"#1a1b26","--panel":"#16161e","--panel2":"#13131a","--border":"#292e42","--text":"#c0caf5","--muted":"#7982a9","--accent":"#7aa2f7","--input":"#13131a"},
- monokai:{"--bg":"#272822","--panel":"#1e1f1c","--panel2":"#171814","--border":"#3e4038","--text":"#f8f8f2","--muted":"#a6a69c","--accent":"#a6e22e","--input":"#171814"},
- gruvbox:{"--bg":"#282828","--panel":"#1d2021","--panel2":"#141617","--border":"#504945","--text":"#ebdbb2","--muted":"#a89984","--accent":"#fabd2f","--input":"#141617"},
- catppuccin:{"--bg":"#1e1e2e","--panel":"#181825","--panel2":"#11111b","--border":"#313244","--text":"#cdd6f4","--muted":"#9399b2","--accent":"#cba6f7","--input":"#11111b"},
- solarized:{"--bg":"#fdf6e3","--panel":"#eee8d5","--panel2":"#f5efdc","--border":"#d6cfb9","--text":"#586e75","--muted":"#839496","--accent":"#268bd2","--input":"#fffaf0"},
- github:{"--bg":"#ffffff","--panel":"#f6f8fa","--panel2":"#f1f3f5","--border":"#d0d7de","--text":"#24292f","--muted":"#57606a","--accent":"#0969da","--input":"#ffffff"},
- paper:{"--bg":"#f4f1ea","--panel":"#ebe7df","--panel2":"#e2ddd3","--border":"#cbc4b7","--text":"#34312d","--muted":"#716b63","--accent":"#9b4dca","--input":"#faf8f3"}
-};
-
 function App(){
  const [tree,setTree]=useState(initial);
- const [open,setOpen]=useState<Node[]>([initial[0].children![0]]);
- const [active,setActive]=useState<Node|null>(open[0]);
- const [query,setQuery]=useState("");
+ const [open,setOpen]=useState<Node[]>([]);
+ const [active,setActive]=useState<Node|null>(null);
  const [bottom,setBottom]=useState(true);
  const [termTab,setTermTab]=useState<"shell"|"ai">("shell");
  const [aiRun,setAiRun]=useState<string|null>(null);
  const [sidebar,setSidebar]=useState(true);
  const [aiPanel,setAiPanel]=useState(true);
+ const [aiProvider,setAiProviderState]=useState<"claude"|"localgpt">(()=>{try{return localStorage.getItem("ryn.aiProvider")==="localgpt"?"localgpt":"claude";}catch{return "claude";}});
+ const setAiProvider=(p:"claude"|"localgpt")=>{setAiProviderState(p);try{localStorage.setItem("ryn.aiProvider",p);}catch{}};
  const [zen,setZen]=useState(false);
  const [activity,setActivity]=useState("explorer");
  const [workspaceRoot,setWorkspaceRoot]=useState("");
  const [workspaceRoots,setWorkspaceRoots]=useState<string[]>([]);
  const [workspaceName,setWorkspaceName]=useState("my-project");
- const [autoSave,setAutoSave]=useState(false);
+ const [autoSave,setAutoSaveState]=useState(false);
  const [terminalId,setTerminalId]=useState<string|null>(null);
  const [terminalCwd,setTerminalCwd]=useState("");
  const [terminalHeight,setTerminalHeight]=useState(220);
+ const [sidebarW,setSidebarW]=useState(()=>{try{return clamp(Number(localStorage.getItem("ryn-sidebar-w"))||245,180,560);}catch{return 245;}});
+ const [aiW,setAiW]=useState(()=>{try{return clamp(Number(localStorage.getItem("ryn-ai-w"))||340,240,680);}catch{return 340;}});
+ const bodyRef=useRef<HTMLDivElement>(null);
  const bg=useBackground();
  const [themeId,setThemeId]=useState("tokyo");
  const [expanded,setExpanded]=useState<Record<string,boolean>>({});
@@ -107,6 +125,301 @@ function App(){
  const [extensionQuery,setExtensionQuery]=useState("");
  const [prettierEnabled,setPrettierEnabled]=useState(()=>localStorage.getItem("ryn-prettier-enabled")!=="false");
 
+
+ // ---------- progress (badges) ----------
+ const ide=(window as any).ide;
+ const trackerRef=useRef<ProgressTracker|null>(null);
+ const [tracker,setTracker]=useState<ProgressTracker|null>(null);
+ const [toasts,setToasts]=useState<{key:number;badge:BadgeDef}[]>([]);
+ const onPrefChange=useCallback((k:string)=>{if(k!=="reset")trackerRef.current?.count("settingsChanged");},[]);
+ const {prefs,set:setPref,reset:resetPrefs}=usePrefs(onPrefChange);
+ const monacoOptions=useMonacoOptions(prefs);
+
+ useEffect(()=>{
+   let alive=true;
+   (async()=>{
+     let raw:any=null;
+     try{raw=ide?.progressLoad?await ide.progressLoad():JSON.parse(localStorage.getItem("ryn-progress")||"null");}catch{}
+     if(!alive)return;
+     const t=new ProgressTracker(raw,{
+       onUnlock:b=>setToasts(l=>[...l,{key:Date.now()+Math.random(),badge:b}]),
+       onSave:d=>{try{if(ide?.progressSave)ide.progressSave(d);else localStorage.setItem("ryn-progress",JSON.stringify(d));}catch{}}
+     });
+     trackerRef.current=t;setTracker(t);t.check();
+   })();
+   const bye=()=>trackerRef.current?.flush();
+   window.addEventListener("beforeunload",bye);
+   return()=>{alive=false;window.removeEventListener("beforeunload",bye);};
+ },[]);
+ 
+
+ // ---------- session: reopen the last folder and tabs ----------
+ const [sessionReady,setSessionReady]=useState(false);
+ const [recentFolders,setRecentFolders]=useState<string[]>([]);
+ const recentRef=useRef<string[]>([]);
+ const [legalDoc,setLegalDoc]=useState<null|"privacy"|"terms">(null);
+ const [legalFirstRun,setLegalFirstRun]=useState(false);
+ const baseName=(p:string)=>p.split(/[\\/]/).filter(Boolean).pop()||p;
+
+ function rememberFolder(root:string){
+   const next=[root,...recentRef.current.filter(p=>p!==root)].slice(0,10);
+   recentRef.current=next;setRecentFolders(next);
+   ide?.sessionSave?.({recentFolders:next});
+   trackerRef.current?.folder(root);
+ }
+
+ useEffect(()=>{
+   (async()=>{
+     if(!ide?.sessionLoad){setSessionReady(true);return;}
+     let sess:any={};
+     try{sess=(await ide.sessionLoad())||{};}catch{}
+     setAutoSaveState(!!sess.autoSave);
+     recentRef.current=Array.isArray(sess.recentFolders)?sess.recentFolders:[];setRecentFolders(recentRef.current);
+     if(!sess.legal||sess.legal.version!==LEGAL_VERSION){setLegalFirstRun(true);setLegalDoc("privacy");}
+     const w=sess.workspace;
+     if(w&&Array.isArray(w.roots)&&w.roots.length){
+       try{
+         const [first,...others]=w.roots as string[];
+         const next:Node[]=(await ide.readDir(first)).map((n:any)=>mapDiskNode(n,first));
+         for(const r of others){try{next.push({name:baseName(r),type:"folder",children:(await ide.readDir(r)).map((n:any)=>mapDiskNode(n,r)),filePath:r});}catch{}}
+         const paths:string[]=(w.openFiles||[]).slice(0,15);
+         const loaded=await Promise.all(paths.map(async p=>{try{return nodeFromFile(p,await ide.readFile(p));}catch{return null;}}));
+         const nodes=loaded.filter(Boolean) as Node[];
+         setWorkspaceRoot(first);setWorkspaceRoots(w.roots);setWorkspaceName(w.name||baseName(first));setTree(next);
+         setExpanded(Object.fromEntries((w.expanded||[]).map((k:string)=>[k,true])));
+         setOpen(nodes);setActive(nodes.find(n=>n.filePath===w.activeFile)||nodes[nodes.length-1]||null);
+       }catch{
+         // The folder was moved or deleted: start fresh and forget it
+         ide.sessionSave?.({workspace:null});
+       }
+     }
+     setSessionReady(true);
+   })();
+ },[]);
+
+ useEffect(()=>{
+   if(!sessionReady||!ide?.sessionSave)return;
+   const t=setTimeout(()=>{
+     ide.sessionSave({workspace:workspaceRoot?{roots:workspaceRoots.length?workspaceRoots:[workspaceRoot],name:workspaceName,openFiles:open.filter(n=>n.filePath).map(n=>n.filePath),activeFile:active?.filePath||"",expanded:Object.keys(expanded).filter(k=>expanded[k]).slice(0,300)}:null});
+   },400);
+   return()=>clearTimeout(t);
+ },[sessionReady,workspaceRoot,workspaceRoots,workspaceName,open,active,expanded]);
+
+ function acceptLegal(){ide?.sessionSave?.({legal:{version:LEGAL_VERSION,at:Date.now()}});setLegalFirstRun(false);setLegalDoc(null);}
+
+ // ---------- auto save ----------
+ const autoSaveRef=useRef(false);autoSaveRef.current=autoSave;
+ const openRef=useRef<Node[]>([]);openRef.current=open;
+ const saveTimers=useRef(new Map<Node,any>());
+ async function writeNode(n:Node){
+   if(!n.filePath||n.savedContent===undefined||n.content===n.savedContent)return;
+   const text=n.content||"";
+   try{await ide.saveFile(n.filePath,text);n.savedContent=text;touch();trackerRef.current?.save();if(liveRef.current.running)ide.liveServerBuffer(n.filePath,null);}
+   catch(e){console.error("Auto save failed",e);}
+ }
+ function scheduleAutoSave(n:Node){
+   if(!autoSaveRef.current||!n.filePath)return;
+   const m=saveTimers.current;clearTimeout(m.get(n));
+   m.set(n,setTimeout(()=>{m.delete(n);void writeNode(n);},600));
+ }
+ function saveAllDirty(){for(const n of openRef.current)if(isDirty(n))void writeNode(n);}
+ function setAutoSave(v:boolean){
+   setAutoSaveState(v);autoSaveRef.current=v;
+   ide?.sessionSave?.({autoSave:v});
+   if(v)saveAllDirty();else{saveTimers.current.forEach(t=>clearTimeout(t));saveTimers.current.clear();}
+ }
+ useEffect(()=>{
+   const f=()=>{if(autoSaveRef.current)saveAllDirty();};
+   window.addEventListener("blur",f);return()=>window.removeEventListener("blur",f);
+ },[]);
+
+ // ---------- live server ----------
+ const [live,setLive]=useState<LiveState>({running:false,port:0,root:"",url:""});
+ const liveRef=useRef(live);liveRef.current=live;
+ const [previewOpen,setPreviewOpen]=useState(false);
+ const [previewPath,setPreviewPath]=useState("/");
+ const [previewWidth,setPreviewWidth]=useState(()=>{try{return Math.max(280,Number(localStorage.getItem("ryn-preview-w"))||520);}catch{return 520;}});
+ const [liveLogs,setLiveLogs]=useState<LiveLog[]>([]);
+ const bufferTimers=useRef(new Map<Node,any>());
+ useEffect(()=>{
+   if(!ide?.liveServerState)return;
+   ide.liveServerState().then(setLive).catch(()=>{});
+   const off1=ide.onLiveServerState((st:LiveState)=>setLive(st));
+   const off2=ide.onLiveServerLog((e:LiveLog)=>setLiveLogs(l=>[...l.slice(-299),e]));
+   return()=>{off1?.();off2?.();};
+ },[]);
+ const dirOf=(p:string)=>p.replace(/\\/g,"/").replace(/\/[^/]*$/,"");
+ const liveRoot=()=>workspaceRoot||(active?.filePath?dirOf(active.filePath):"");
+ const relTo=(root:string,file:string)=>{const r=root.replace(/\\/g,"/").replace(/\/$/,""),f=file.replace(/\\/g,"/");return f.toLowerCase().startsWith(r.toLowerCase()+"/")?f.slice(r.length+1):null;};
+ function previewPathFor(root:string){const rel=active?.filePath?relTo(root,active.filePath):null;return rel&&/\.html?$/i.test(rel)?"/"+rel.split("/").map(encodeURIComponent).join("/"):"/";}
+ async function startLive(){
+   if(!ide?.liveServerStart){alert("The Live Server needs the desktop app.");return;}
+   const root=liveRoot();
+   if(!root){alert("Open a folder, or save your HTML file first, then click Go Live.");return;}
+   const r=await ide.liveServerStart(root,5500);
+   if(!r.ok){alert("Could not start the Live Server.\n\n"+r.error);return;}
+   trackerRef.current?.count("liveStarts");
+   setLiveLogs([]);setPreviewPath(previewPathFor(root));setPreviewOpen(true);
+   for(const n of open)if(n.filePath&&isDirty(n)&&relTo(root,n.filePath)!==null)ide.liveServerBuffer(n.filePath,n.content||"");
+ }
+ async function stopLive(){if(ide?.liveServerStop)await ide.liveServerStop();}
+ async function toggleLive(){if(liveRef.current.running){await stopLive();setPreviewOpen(false);}else await startLive();}
+ function pushLiveBuffer(n:Node){
+   if(!liveRef.current.running||!n.filePath||!prefsRef.current.liveOnType)return;
+   const m=bufferTimers.current;clearTimeout(m.get(n));
+   m.set(n,setTimeout(()=>{m.delete(n);if(liveRef.current.running&&n.filePath)ide.liveServerBuffer(n.filePath,n.content||"");},/\.css$/i.test(n.filePath)?80:250));
+ }
+ const prefsRef=useRef(prefs);prefsRef.current=prefs;
+ // When the active tab is an HTML page inside the served folder, the preview follows it
+ useEffect(()=>{
+   if(!live.running||!previewOpen||!active?.filePath)return;
+   const rel=relTo(live.root,active.filePath);
+   if(rel&&/\.html?$/i.test(rel))setPreviewPath("/"+rel.split("/").map(encodeURIComponent).join("/"));
+ },[active,live.running]);
+ // Opening a different folder stops a server that was serving the old one
+ useEffect(()=>{if(liveRef.current.running&&workspaceRoot&&liveRef.current.root!==workspaceRoot)void stopLive();},[workspaceRoot]);
+ const usedWidth=(skip:string)=>{
+   let w=0;
+   for(const sel of [".activity",".sidebar",".ai-panel",".preview"]){
+     if(sel===skip)continue;
+     document.querySelectorAll<HTMLElement>(sel).forEach(el=>{if(el.offsetParent)w+=el.offsetWidth;});
+   }
+   return w;
+ };
+ function startSideResize(e:React.MouseEvent){
+   const startW=sidebarW;let cur=startW;const el=bodyRef.current;
+   dragDivider(e,"col-resize",dx=>{cur=clamp(startW+dx,180,Math.max(180,Math.min(560,window.innerWidth-usedWidth(".sidebar")-320)));el?.style.setProperty("--side-w",cur+"px");},
+     ()=>{setSidebarW(cur);try{localStorage.setItem("ryn-sidebar-w",String(cur));}catch{}});
+ }
+ function startAiResize(e:React.MouseEvent){
+   const startW=aiW;let cur=startW;const el=bodyRef.current;
+   dragDivider(e,"col-resize",dx=>{cur=clamp(startW-dx,240,Math.max(240,Math.min(680,window.innerWidth-usedWidth(".ai-panel")-320)));el?.style.setProperty("--ai-w",cur+"px");},
+     ()=>{setAiW(cur);try{localStorage.setItem("ryn-ai-w",String(cur));}catch{}});
+ }
+ function startPreviewResize(e:React.MouseEvent){
+   const startW=previewWidth;
+   // never let the preview squeeze the editor below 320px
+   const maxW=()=>Math.max(280,window.innerWidth-usedWidth(".preview")-320);
+   dragDivider(e,"col-resize",dx=>setPreviewWidth(clamp(startW-dx,280,maxW())),
+     ()=>setPreviewWidth(w=>{try{localStorage.setItem("ryn-preview-w",String(w));}catch{}return w;}));
+ }
+ // keep sizes sane when the window itself is resized or snapped
+ useEffect(()=>{
+   const fit=()=>{
+     setTerminalHeight(h=>clamp(h,120,Math.max(120,window.innerHeight-260)));
+     setPreviewWidth(w=>clamp(w,280,Math.max(280,window.innerWidth-usedWidth(".preview")-320)));
+   };
+   fit();let t:any;const on=()=>{clearTimeout(t);t=setTimeout(fit,80);};
+   window.addEventListener("resize",on);return()=>{clearTimeout(t);window.removeEventListener("resize",on);};
+ },[]);
+
+ // ---------- git ----------
+ const [gitInfo,setGitInfo]=useState<any>(null);
+ const [commitMsg,setCommitMsg]=useState("");
+ const [gitBusy,setGitBusy]=useState("");
+ const refreshGit=useCallback(async()=>{
+   if(!ide?.gitStatus||!workspaceRoot){setGitInfo(null);return;}
+   try{setGitInfo(await ide.gitStatus(workspaceRoot));}catch{setGitInfo(null);}
+ },[workspaceRoot]);
+ useEffect(()=>{void refreshGit();},[workspaceRoot]);
+ useEffect(()=>{if(activity==="git"&&sidebar)void refreshGit();},[activity,sidebar]);
+ async function commitAll(){
+   setGitBusy("Committing…");
+   const r=await ide.gitCommit(workspaceRoot,commitMsg);
+   setGitBusy(r.ok?"":r.error||"Commit failed");
+   if(r.ok)setCommitMsg("");
+   await refreshGit();
+ }
+
+
+ // Warm up the lazily loaded parts while the app is idle, so the first click on them is instant
+ useEffect(()=>{
+   const warm=()=>{void import("./CommandPalette");void import("./SearchPanel");void import("./TerminalPane");void import("./ClaudePanel");void import("./LocalGptPanel");void import("./AiTerminal");void import("./EditorImpl");};
+   const id=(window as any).requestIdleCallback?(window as any).requestIdleCallback(warm,{timeout:2500}):setTimeout(warm,1200);
+   return()=>{(window as any).cancelIdleCallback?(window as any).cancelIdleCallback(id):clearTimeout(id);};
+ },[]);
+
+ // ---------- palette, quick open, run ----------
+ const [palette,setPalette]=useState<null|"files"|"commands">(null);
+ const [quickFiles,setQuickFiles]=useState<string[]>([]);
+ const quickMap=useRef(new Map<string,string>());
+ const recentOpened=useRef<string[]>([]);
+ const [searchFocus,setSearchFocus]=useState(0);
+ const pendingReveal=useRef<{path:string;line:number;col:number}|null>(null);
+
+ async function openPalette(mode:"files"|"commands"){
+   trackerRef.current?.count("paletteUses");
+   setPalette(mode);
+   const roots=workspaceRoots.length?workspaceRoots:workspaceRoot?[workspaceRoot]:[];
+   const map=new Map<string,string>();
+   if(ide?.searchFiles&&roots.length){
+     const lists=await Promise.all(roots.map(r=>ide.searchFiles(r).then((f:string[])=>({r,f})).catch(()=>({r,f:[] as string[]}))));
+     for(const {r,f} of lists)for(const rel of f)map.set(roots.length>1&&r!==roots[0]?baseName(r)+"/"+rel:rel,r.replace(/\\/g,"/").replace(/\/$/,"")+"/"+rel);
+   }else for(const n of flatten(tree))if(n.filePath)map.set(n.name,n.filePath);
+   quickMap.current=map;setQuickFiles([...map.keys()]);
+ }
+ const paletteRecent=useMemo(()=>{
+   if(!palette)return [] as string[];
+   const rev=new Map<string,string>();for(const [k,v] of quickMap.current.entries())rev.set(v,k);
+   return recentOpened.current.map(p=>rev.get(p)||"").filter(Boolean);
+ },[palette,quickFiles]);
+ const paletteCommands=useMemo(()=>palette?buildCommands():[],[palette]);
+ async function openPath(abs:string,line?:number,col?:number){
+   const norm=abs.replace(/\\/g,"/");
+   let node=openRef.current.find(x=>x.filePath?.replace(/\\/g,"/")===norm);
+   if(!node){
+     try{node=nodeFromFile(norm,await ide.readFile(norm));}catch(e){alert("Could not open the file.\n\n"+String((e as any)?.message||e));return;}
+     const created=node;setOpen(o=>o.some(x=>x.filePath===norm)?o:[...o,created]);
+   }
+   setActive(node);
+   recentOpened.current=[norm,...recentOpened.current.filter(p=>p!==norm)].slice(0,20);
+   if(line)pendingReveal.current={path:norm,line,col:col||1};
+ }
+ useEffect(()=>{
+   const p=pendingReveal.current;
+   if(!p||!active?.filePath||active.filePath.replace(/\\/g,"/")!==p.path)return;
+   let tries=0;
+   const timer=setInterval(()=>{
+     const ed=editorRef.current;tries++;
+     if(ed&&ed.getValue?.()===(active.content||"")){
+       ed.revealLineInCenter(p.line);ed.setPosition({lineNumber:p.line,column:p.col});ed.focus();
+       pendingReveal.current=null;clearInterval(timer);
+     }else if(tries>80){pendingReveal.current=null;clearInterval(timer);}
+   },50);
+   return()=>clearInterval(timer);
+ },[active]);
+
+ const RUNNERS:Record<string,(f:string)=>string>={
+   python:f=>`python "${f}"`,javascript:f=>`node "${f}"`,typescript:f=>`npx tsx "${f}"`,go:f=>`go run "${f}"`,
+   java:f=>`java "${f}"`,php:f=>`php "${f}"`,shell:f=>`bash "${f}"`,powershell:f=>`powershell -File "${f}"`
+ };
+ async function runActive(){
+   if(!active)return;
+   if(active.language==="html"){if(!liveRef.current.running)await startLive();else setPreviewOpen(true);return;}
+   const run=RUNNERS[active.language||""];
+   if(!run){alert(`RYN does not know how to run ${active.language||"this"} files yet. Use the terminal below.`);return;}
+   if(!active.filePath){alert("Save the file first (Ctrl+S), then run it.");return;}
+   if(isDirty(active))await saveActive(false);
+   trackerRef.current?.count("runs");
+   setBottom(true);setTermTab("shell");
+   if(!terminalIdRef.current)await startTerminal(workspaceRoot||dirOf(active.filePath));
+   setTimeout(()=>{if(terminalIdRef.current)ide.writeTerminal(terminalIdRef.current,run(active.filePath!)+"\r");},300);
+ }
+
+ // Latest actions for keyboard shortcuts and menu commands (always the current closures)
+ const lastRun=useRef<Record<string,number>>({});
+ const actions=useRef<Record<string,()=>void>>({});
+ actions.current={
+   "quick-open":()=>void openPalette("files"),
+   "command-palette":()=>void openPalette("commands"),
+   "toggle-live-server":()=>void toggleLive(),
+   "run-file":()=>void runActive(),
+   "search-files":()=>{setActivity("search");setSidebar(true);setSearchFocus(v=>v+1);},
+   "show-badges":()=>{setActivity("badges");setSidebar(true);},
+ };
+ // Menu accelerators and keydown can both report the same shortcut; run it once.
+ const act=(name:string)=>{const now=Date.now();if(now-(lastRun.current[name]||0)<250)return;lastRun.current[name]=now;actions.current[name]?.();};
+
  const currentTheme=themes.find(t=>t.id===themeId)||themes[0];
  const extensions=[
    {id:"prettier",name:"Prettier - Code formatter",publisher:"Prettier",description:"Opinionated formatter for JavaScript, TypeScript, JSON, CSS, HTML, Markdown, YAML and GraphQL.",enabled:prettierEnabled},
@@ -130,6 +443,7 @@ function App(){
    localStorage.setItem("ryn-theme",themeId);
    const root=document.documentElement;
    const vars:Record<string,string>={...themeVars[themeId]};
+   if(prefs.accent)vars["--accent"]=prefs.accent;
    vars["--solid-bg"]=vars["--bg"];
    vars["--ui-pct"]=String(Math.round(bg.settings.uiOpacity*100));
    if(bgOn){
@@ -138,10 +452,13 @@ function App(){
      for(const k of ["--bg","--panel","--panel2","--input"])vars[k]=`color-mix(in srgb, ${vars[k]} ${pct}%, transparent)`;
      if(bgAccent)vars["--accent"]=bgAccent;
    }
+   // readable text on top of the accent colour (status bar, primary buttons)
+   vars["--on-accent"]=/^#[0-9a-f]{6}$/i.test(vars["--accent"])?onColor(vars["--accent"]):"#ffffff";
    Object.entries(vars).forEach(([k,v])=>root.style.setProperty(k,v));
    root.dataset.theme=themeId;
    root.classList.toggle("has-bg",bgOn);
- },[themeId,bgOn,bg.settings.uiOpacity,bgAccent]);
+ },[themeId,bgOn,bg.settings.uiOpacity,bgAccent,prefs.accent]);
+ useEffect(()=>{tracker?.theme(themeId);},[themeId,tracker]);
  const termColors=useMemo(()=>({bg:themeVars[themeId]["--input"],text:themeVars[themeId]["--text"],accent:bgAccent||themeVars[themeId]["--accent"]}),[themeId,bgAccent]);
 
  async function stopTerminal(){
@@ -170,16 +487,13 @@ function App(){
    }
  }
 
+ // Start the shell once the last session has been restored (so it opens in the right folder, only once),
+ // and again whenever the folder changes or the panel is shown.
  useEffect(()=>{
-   if(workspaceRoot && workspaceRoot!==terminalCwd){
-     restartTerminal(workspaceRoot);
-   }
- },[workspaceRoot]);
-
- // Open a shell automatically the first time the terminal panel is shown.
- useEffect(()=>{
-   if(bottom&&!zen&&!terminalStarted.current)void startTerminal(workspaceRoot||undefined);
- },[bottom,zen]);
+   if(!sessionReady)return;
+   if(workspaceRoot&&workspaceRoot!==terminalCwd)void restartTerminal(workspaceRoot);
+   else if(bottom&&!zen&&!terminalStarted.current)void startTerminal(workspaceRoot||undefined);
+ },[sessionReady,workspaceRoot,bottom,zen]);
 
  async function restartTerminal(cwd:string){
    await stopTerminal();
@@ -187,14 +501,8 @@ function App(){
  }
 
  function startTerminalResize(e:React.MouseEvent){
-   e.preventDefault();
-   const startY=e.clientY,startH=terminalHeight;
-   const move=(ev:MouseEvent)=>{
-     const next=Math.max(120,Math.min(window.innerHeight-180,startH+(startY-ev.clientY)));
-     setTerminalHeight(next);
-   };
-   const up=()=>{window.removeEventListener("mousemove",move);window.removeEventListener("mouseup",up);};
-   window.addEventListener("mousemove",move);window.addEventListener("mouseup",up);
+   const startH=terminalHeight;
+   dragDivider(e,"ns-resize",(_,dy)=>setTerminalHeight(clamp(startH-dy,120,Math.max(120,window.innerHeight-260))));
  }
 
  function mapDiskNode(n:any,root:string):Node{
@@ -228,28 +536,12 @@ function App(){
    setActive(open.find(x=>x.filePath===filePath)||node);
  }
 
- function prettierConfigFor(language:string,fileName:string){
-   if(!prettierEnabled)return null;
-   const map:any={
-     javascript:{parser:"babel",plugins:[prettierBabel,prettierEstree]},
-     typescript:{parser:"typescript",plugins:[prettierTypescript,prettierEstree]},
-     json:{parser:"json",plugins:[prettierBabel,prettierEstree]},
-     css:{parser:"css",plugins:[prettierPostcss]},
-     scss:{parser:"scss",plugins:[prettierPostcss]},
-     less:{parser:"less",plugins:[prettierPostcss]},
-     html:{parser:"html",plugins:[prettierHtml]},
-     markdown:{parser:"markdown",plugins:[prettierMarkdown]},
-     yaml:{parser:"yaml",plugins:[prettierYaml]},
-     graphql:{parser:"graphql",plugins:[prettierGraphql]}
-   };
-   return map[language]||null;
- }
-
  async function formatText(text:string,language:string,fileName:string){
-   const config=prettierConfigFor(language,fileName);
-   if(!config)return {text,formatted:false,reason:"unsupported"};
+   const entry=prettierEnabled?prettierPlugins[language]:undefined;
+   if(!entry)return {text,formatted:false,reason:"unsupported"};
    try{
-     const formatted=await prettier.format(text,{...config,filepath:fileName,singleQuote:false,semi:true,tabWidth:2,useTabs:false});
+     const [prettier,plugins]=await Promise.all([import("prettier/standalone"),entry.load()]);
+     const formatted=await prettier.format(text,{parser:entry.parser,plugins,filepath:fileName,singleQuote:false,semi:true,tabWidth:prefs.tabSize,useTabs:false});
      return {text:formatted,formatted:true};
    }catch(err){
      console.warn("Prettier could not format this file",err);
@@ -265,7 +557,7 @@ function App(){
      return false;
    }
    active.content=result.text;
-   setTree(t=>[...t]);setOpen(o=>[...o]);touch();
+   touch();
    editorRef.current?.setValue?.(result.text);
    return true;
  }
@@ -281,7 +573,7 @@ function App(){
    if(!result.formatted){alert(`Prettier does not format ${active.language||"this language"}. For Python, use a Python formatter such as Black.`);return;}
    editor.executeEdits("prettier",[{range:selection,text:result.text,forceMoveMarkers:true}]);
    const next=model.getValue();
-   active.content=next;setTree(t=>[...t]);setOpen(o=>[...o]);touch();
+   active.content=next;touch();
  }
 
  async function saveActive(saveAs=false){
@@ -301,7 +593,10 @@ function App(){
      await api.saveFile(filePath,text);
      active.savedContent=text;
    }
-   touch();setTree(t=>[...t]);setOpen(o=>[...o]);
+   clearTimeout(saveTimers.current.get(active));saveTimers.current.delete(active);
+   trackerRef.current?.save();
+   if(liveRef.current.running&&active.filePath)api.liveServerBuffer(active.filePath,null);
+   touch();
  }
 
  useEffect(()=>{
@@ -318,7 +613,8 @@ function App(){
        await openDiskFile(payload.path,payload.content);
      }else if(command==="open-folder"){
        const mapped=(payload.tree||[]).map((n:any)=>mapDiskNode(n,payload.path));
-       setWorkspaceRoot(payload.path);setWorkspaceRoots([payload.path]);setWorkspaceName(payload.name);setTree(mapped);setOpen([]);
+       setWorkspaceRoot(payload.path);setWorkspaceRoots([payload.path]);setWorkspaceName(payload.name);setTree(mapped);setOpen([]);setActive(null);setExpanded({});
+       rememberFolder(payload.path);
        const first=findFirstFile(mapped);if(first)await loadDiskNode(first);
        await restartTerminal(payload.path);
      }else if(command==="add-folder"){
@@ -334,7 +630,7 @@ function App(){
        try{
          const rawTree=await api.readDir(root);
          const treeData=rawTree.map((n:any)=>mapDiskNode(n,root));
-         setWorkspaceRoot(root);setWorkspaceRoots(roots.length?roots:[root]);setWorkspaceName(payload.name);setTree(treeData);setOpen([]);
+         setWorkspaceRoot(root);setWorkspaceRoots(roots.length?roots:[root]);setWorkspaceName(payload.name);setTree(treeData);setOpen([]);rememberFolder(root);
          const first=findFirstFile(treeData);if(first)await loadDiskNode(first);
          await restartTerminal(root);
        }catch(e){console.error(e);}
@@ -343,14 +639,14 @@ function App(){
      }else if(command==="format-document"){await formatDocument(true);
      }else if(command==="format-selection"){await formatSelection();
      }else if(command==="save-all"){
-       for(const n of open)if(n.filePath){const text=n.content||"";await api.saveFile(n.filePath,text);n.savedContent=text;}
+       for(const n of open)if(n.filePath){const text=n.content||"";await api.saveFile(n.filePath,text);n.savedContent=text;trackerRef.current?.save();}
        touch();
      }else if(command==="revert"){
        if(active?.filePath){const text=await api.readFile(active.filePath);active.content=text;active.savedContent=text;touch();setTree(t=>[...t]);setOpen(o=>[...o]);}
      }else if(command==="close-editor"){
        if(!active)return;const remaining=open.filter(n=>n!==active);setOpen(remaining);setActive(remaining[remaining.length-1]||null);
      }else if(command==="close-folder"){
-       await stopTerminal();setWorkspaceRoot("");setWorkspaceRoots([]);setWorkspaceName("my-project");setTree(initial);setOpen([initial[0].children![0]]);setActive(initial[0].children![0]);
+       await stopTerminal();setWorkspaceRoot("");setWorkspaceRoots([]);setWorkspaceName("my-project");setTree(initial);setOpen([]);setActive(null);setExpanded({});ide?.sessionSave?.({workspace:null});await stopLive();setPreviewOpen(false);
      }else if(command==="save-workspace-as"){
        const filePath=await api.saveWorkspaceAs(workspaceName?`${workspaceName}.code-workspace`:"workspace.code-workspace",{folders:workspaceRoots.map(p=>({path:p})),settings:{}});
        if(filePath)setWorkspaceName(filePath.split(/[/\\]/).pop()?.replace(/\.code-workspace$/i,"")||workspaceName);
@@ -361,26 +657,25 @@ function App(){
      }else if(command==="copy-workspace-path"){
        if(workspaceRoot)await api.copyText(workspaceRoot);
      }else if(command==="auto-save"){setAutoSave(!!payload?.enabled);
+     }else if(command==="show-legal"){setLegalDoc(payload?.doc==="terms"?"terms":"privacy");
+     }else if(actions.current[command]){act(command);
      }else if(command==="settings"){setActivity("settings");setSidebar(true);
      }else if(command==="keyboard-shortcuts"){
-       alert("Ctrl+O  Open File\nCtrl+K Ctrl+O  Open Folder\nCtrl+K F  Close Folder\nCtrl+K N  New File (dialog)\nCtrl+N  New Text File\nCtrl+W  Close Editor\nCtrl+Shift+E / F / G / D / X  Explorer / Search / Git / Debug / Extensions\nCtrl+B  Toggle Sidebar\nCtrl+J  Toggle Terminal\nCtrl+Shift+A  Toggle Claude\nCtrl+K Z  Zen Mode\nCtrl+`  Toggle Terminal\nCtrl+S  Save\nCtrl+Shift+S  Save As\nCtrl+F4  Close Editor\nEsc  Exit Zen Mode");
+       alert("Ctrl+O  Open File\nCtrl+K Ctrl+O  Open Folder\nCtrl+K F  Close Folder\nCtrl+K N  New File (dialog)\nCtrl+N  New Text File\nCtrl+W  Close Editor\nCtrl+Shift+E / F / G / D / X  Explorer / Search / Git / Debug / Extensions\nCtrl+B  Toggle Sidebar\nCtrl+J  Toggle Terminal\nCtrl+Shift+A  Toggle Claude\nCtrl+P  Go to File\nCtrl+Shift+P  Command Palette\nCtrl+Shift+F  Search in Files\nAlt+L  Go Live (Live Server)\nCtrl+F5  Run Current File\nCtrl+K Z  Zen Mode\nCtrl+`  Toggle Terminal\nCtrl+S  Save\nCtrl+Shift+S  Save As\nCtrl+F4  Close Editor\nEsc  Exit Zen Mode");
      }else if(command==="new-terminal"){
        setBottom(true);setTimeout(()=>startTerminal(workspaceRoot||undefined),0);
      }
    });
- },[active,open,tree,workspaceRoot,workspaceRoots,workspaceName,autoSave,terminalId,terminalCwd]);
-
- useEffect(()=>{
-   if(autoSave&&active?.filePath){
-     const node=active,text=node.content||"";
-     const timer=setTimeout(async()=>{await (window as any).ide.saveFile(node.filePath,text);node.savedContent=text;touch();},500);
-     return()=>clearTimeout(timer);
-   }
- },[active?.content,autoSave]);
+ },[active,open,tree,workspaceRoot,workspaceRoots,workspaceName,terminalId,terminalCwd]);
 
  useEffect(()=>{
    const key=(e:KeyboardEvent)=>{
      const k=e.key.toLowerCase();
+     if(e.ctrlKey&&!e.shiftKey&&!e.altKey&&k==="p"){e.preventDefault();act("quick-open");return;}
+     if(e.ctrlKey&&e.shiftKey&&k==="p"){e.preventDefault();act("command-palette");return;}
+     if(e.altKey&&!e.ctrlKey&&k==="l"){e.preventDefault();act("toggle-live-server");return;}
+     if(e.ctrlKey&&e.key==="F5"){e.preventDefault();act("run-file");return;}
+     if(e.ctrlKey&&e.shiftKey&&k==="f"){e.preventDefault();act("search-files");return;}
      if(e.ctrlKey&&!e.shiftKey&&k==="b"){e.preventDefault();setSidebar(v=>!v);return;}
      if(e.ctrlKey&&!e.shiftKey&&k==="j"){e.preventDefault();setBottom(v=>!v);return;}
      if(e.ctrlKey&&e.shiftKey&&k==="i"){e.preventDefault();void formatDocument(true);return;}
@@ -468,6 +763,7 @@ function App(){
    setWorkspaceRoot(root);setWorkspaceRoots([root]);
    setWorkspaceName(root.split(/[\\/]/).filter(Boolean).pop()||root);
    setTree(mapped);setOpen([]);setActive(null);setSelectedFolder(null);setExpanded({});
+   rememberFolder(root);
    await restartTerminal(root);
  }
  async function commitCreate(){
@@ -522,11 +818,15 @@ function App(){
    if(n.filePath)void loadDiskNode(n);else{setActive(n);setOpen(o=>[...o,n]);}
  }
 
- const files=useMemo(()=>flatten(tree),[tree]);
 
  function updateContent(v?:string){
    if(!active)return;
-   active.content=v||"";setTree([...tree]);setOpen([...open]);touch();
+   // Typing must stay cheap: only touch React state when the "unsaved" dot changes.
+   const n=active,was=isDirty(n),prevLen=(n.content||"").length;
+   n.content=v||"";
+   if(was!==isDirty(n))touch();
+   trackerRef.current?.edit(n.language||"plaintext",Math.min(500,Math.max(1,Math.abs(n.content.length-prevLen))));
+   scheduleAutoSave(n);pushLiveBuffer(n);
  }
 
  useMcpBridge({workspaceRoot,workspaceRoots,open,active,follow:mcpFollow,editorRef,nodeFromFile,setOpen,setActive,refresh:refreshExplorer,touch});
@@ -548,263 +848,59 @@ function App(){
    }catch{}
  };
 
- const defineThemes=(monaco:any)=>{
-   const defs:any={
-     "local-midnight":{
-       base:"vs-dark",inherit:true,
-       rules:[
-         {token:"comment",foreground:"6A9955"},
-         {token:"keyword",foreground:"569CD6"},
-         {token:"string",foreground:"CE9178"},
-         {token:"number",foreground:"B5CEA8"},
-         {token:"type",foreground:"4EC9B0"},
-         {token:"function",foreground:"DCDCAA"},
-         {token:"variable",foreground:"9CDCFE"}
-       ],
-       colors:{
-         "editor.background":"0B0F14","editor.foreground":"D7DDE5",
-         "editorCursor.foreground":"65A7FF","editorLineNumber.foreground":"59636E",
-         "editorLineNumber.activeForeground":"D7DDE5","editor.lineHighlightBackground":"111821",
-         "editor.selectionBackground":"264F78","editor.inactiveSelectionBackground":"1D3854",
-         "editorIndentGuide.background":"1B222C","editorIndentGuide.activeBackground":"303A48",
-         "editorWhitespace.foreground":"27313D","editorGutter.background":"0B0F14",
-         "editorWidget.background":"11161D","editorWidget.border":"242B35",
-         "editorSuggestWidget.background":"11161D","editorSuggestWidget.border":"242B35",
-         "editorSuggestWidget.foreground":"D7DDE5","editorSuggestWidget.selectedBackground":"1D334B",
-         "minimap.background":"0B0F14","minimapSlider.background":"263240AA",
-         "minimapSlider.hoverBackground":"3C4D62AA","scrollbarSlider.background":"26324099"
-       }
-     },
-     "local-dracula":{
-       base:"vs-dark",inherit:true,
-       rules:[
-         {token:"comment",foreground:"6272A4"},{token:"keyword",foreground:"FF79C6"},
-         {token:"string",foreground:"F1FA8C"},{token:"number",foreground:"BD93F9"},
-         {token:"type",foreground:"8BE9FD"},{token:"function",foreground:"50FA7B"}
-       ],
-       colors:{
-         "editor.background":"282A36","editor.foreground":"F8F8F2","editorCursor.foreground":"F8F8F0",
-         "editorLineNumber.foreground":"6272A4","editorLineNumber.activeForeground":"F8F8F2",
-         "editor.lineHighlightBackground":"30313D","editor.selectionBackground":"44475A",
-         "editor.inactiveSelectionBackground":"3A3C4E","editorIndentGuide.background":"343746",
-         "editorIndentGuide.activeBackground":"6272A4","editorGutter.background":"282A36",
-         "editorWidget.background":"21222C","editorWidget.border":"44475A",
-         "editorSuggestWidget.background":"21222C","editorSuggestWidget.selectedBackground":"44475A",
-         "minimap.background":"282A36","minimapSlider.background":"6272A466",
-         "minimapSlider.hoverBackground":"6272A488","scrollbarSlider.background":"6272A455"
-       }
-     },
-     "local-one-dark":{
-       base:"vs-dark",inherit:true,
-       rules:[
-         {token:"comment",foreground:"5C6370"},{token:"keyword",foreground:"C678DD"},
-         {token:"string",foreground:"98C379"},{token:"number",foreground:"D19A66"},
-         {token:"type",foreground:"E5C07B"},{token:"function",foreground:"61AFEF"}
-       ],
-       colors:{
-         "editor.background":"282C34","editor.foreground":"ABB2BF","editorCursor.foreground":"61AFEF",
-         "editorLineNumber.foreground":"4B5263","editorLineNumber.activeForeground":"ABB2BF",
-         "editor.lineHighlightBackground":"2C313C","editor.selectionBackground":"3E4451",
-         "editor.inactiveSelectionBackground":"353B45","editorIndentGuide.background":"3B4048",
-         "editorIndentGuide.activeBackground":"5C6370","editorGutter.background":"282C34",
-         "editorWidget.background":"21252B","editorWidget.border":"3A4048",
-         "editorSuggestWidget.background":"21252B","editorSuggestWidget.selectedBackground":"2C313C",
-         "minimap.background":"282C34","minimapSlider.background":"4B526366",
-         "minimapSlider.hoverBackground":"5C637088","scrollbarSlider.background":"4B526355"
-       }
-     },
-     "local-nord":{
-       base:"vs-dark",inherit:true,
-       rules:[
-         {token:"comment",foreground:"616E88"},{token:"keyword",foreground:"81A1C1"},
-         {token:"string",foreground:"A3BE8C"},{token:"number",foreground:"B48EAD"},
-         {token:"type",foreground:"8FBCBB"},{token:"function",foreground:"88C0D0"}
-       ],
-       colors:{
-         "editor.background":"2E3440","editor.foreground":"ECEFF4","editorCursor.foreground":"88C0D0",
-         "editorLineNumber.foreground":"616E88","editorLineNumber.activeForeground":"ECEFF4",
-         "editor.lineHighlightBackground":"353C4A","editor.selectionBackground":"434C5E",
-         "editor.inactiveSelectionBackground":"3D4555","editorIndentGuide.background":"3B4252",
-         "editorIndentGuide.activeBackground":"616E88","editorGutter.background":"2E3440",
-         "editorWidget.background":"3B4252","editorWidget.border":"4C566A",
-         "editorSuggestWidget.background":"3B4252","editorSuggestWidget.selectedBackground":"434C5E",
-         "minimap.background":"2E3440","minimapSlider.background":"616E8866",
-         "minimapSlider.hoverBackground":"81A1C188","scrollbarSlider.background":"616E8855"
-       }
-     },
-     "local-tokyo":{
-       base:"vs-dark",inherit:true,
-       rules:[
-         {token:"comment",foreground:"565F89"},{token:"keyword",foreground:"BB9AF7"},
-         {token:"string",foreground:"9ECE6A"},{token:"number",foreground:"FF9E64"},
-         {token:"type",foreground:"2AC3DE"},{token:"function",foreground:"7AA2F7"}
-       ],
-       colors:{
-         "editor.background":"1A1B26","editor.foreground":"C0CAF5","editorCursor.foreground":"7AA2F7",
-         "editorLineNumber.foreground":"3B4261","editorLineNumber.activeForeground":"C0CAF5",
-         "editor.lineHighlightBackground":"1E2030","editor.selectionBackground":"283457",
-         "editor.inactiveSelectionBackground":"252A40","editorIndentGuide.background":"24283B",
-         "editorIndentGuide.activeBackground":"3B4261","editorGutter.background":"1A1B26",
-         "editorWidget.background":"16161E","editorWidget.border":"292E42",
-         "editorSuggestWidget.background":"16161E","editorSuggestWidget.selectedBackground":"283457",
-         "minimap.background":"1A1B26","minimapSlider.background":"3B426166",
-         "minimapSlider.hoverBackground":"7AA2F788","scrollbarSlider.background":"3B426155"
-       }
-     },
-     "local-monokai":{
-       base:"vs-dark",inherit:true,
-       rules:[
-         {token:"comment",foreground:"75715E"},{token:"keyword",foreground:"F92672"},
-         {token:"string",foreground:"E6DB74"},{token:"number",foreground:"AE81FF"},
-         {token:"type",foreground:"66D9EF"},{token:"function",foreground:"A6E22E"}
-       ],
-       colors:{
-         "editor.background":"272822","editor.foreground":"F8F8F2","editorCursor.foreground":"F8F8F0",
-         "editorLineNumber.foreground":"75715E","editorLineNumber.activeForeground":"F8F8F2",
-         "editor.lineHighlightBackground":"2D2E27","editor.selectionBackground":"49483E",
-         "editor.inactiveSelectionBackground":"414138","editorIndentGuide.background":"3E4038",
-         "editorIndentGuide.activeBackground":"75715E","editorGutter.background":"272822",
-         "editorWidget.background":"1E1F1C","editorWidget.border":"3E4038",
-         "editorSuggestWidget.background":"1E1F1C","editorSuggestWidget.selectedBackground":"3E4038",
-         "minimap.background":"272822","minimapSlider.background":"75715E66",
-         "minimapSlider.hoverBackground":"A6E22E55","scrollbarSlider.background":"75715E55"
-       }
-     },
-     "local-gruvbox":{
-       base:"vs-dark",inherit:true,
-       rules:[
-         {token:"comment",foreground:"928374"},{token:"keyword",foreground:"FB4934"},
-         {token:"string",foreground:"B8BB26"},{token:"number",foreground:"D3869B"},
-         {token:"type",foreground:"8EC07C"},{token:"function",foreground:"FABD2F"}
-       ],
-       colors:{
-         "editor.background":"282828","editor.foreground":"EBDBB2","editorCursor.foreground":"FABD2F",
-         "editorLineNumber.foreground":"665C54","editorLineNumber.activeForeground":"EBDBB2",
-         "editor.lineHighlightBackground":"302F2B","editor.selectionBackground":"504945",
-         "editor.inactiveSelectionBackground":"45403D","editorIndentGuide.background":"3C3836",
-         "editorIndentGuide.activeBackground":"665C54","editorGutter.background":"282828",
-         "editorWidget.background":"1D2021","editorWidget.border":"504945",
-         "editorSuggestWidget.background":"1D2021","editorSuggestWidget.selectedBackground":"3C3836",
-         "minimap.background":"282828","minimapSlider.background":"665C5466",
-         "minimapSlider.hoverBackground":"FABD2F55","scrollbarSlider.background":"665C5455"
-       }
-     },
-     "local-catppuccin":{
-       base:"vs-dark",inherit:true,
-       rules:[
-         {token:"comment",foreground:"6C7086"},{token:"keyword",foreground:"CBA6F7"},
-         {token:"string",foreground:"A6E3A1"},{token:"number",foreground:"FAB387"},
-         {token:"type",foreground:"89DCEB"},{token:"function",foreground:"89B4FA"}
-       ],
-       colors:{
-         "editor.background":"1E1E2E","editor.foreground":"CDD6F4","editorCursor.foreground":"CBA6F7",
-         "editorLineNumber.foreground":"585B70","editorLineNumber.activeForeground":"CDD6F4",
-         "editor.lineHighlightBackground":"232336","editor.selectionBackground":"313244",
-         "editor.inactiveSelectionBackground":"2A2B3D","editorIndentGuide.background":"313244",
-         "editorIndentGuide.activeBackground":"585B70","editorGutter.background":"1E1E2E",
-         "editorWidget.background":"181825","editorWidget.border":"313244",
-         "editorSuggestWidget.background":"181825","editorSuggestWidget.selectedBackground":"313244",
-         "minimap.background":"1E1E2E","minimapSlider.background":"585B7066",
-         "minimapSlider.hoverBackground":"CBA6F755","scrollbarSlider.background":"585B7055"
-       }
-     },
-     "local-solarized":{
-       base:"vs",inherit:true,
-       rules:[
-         {token:"comment",foreground:"93A1A1"},{token:"keyword",foreground:"859900"},
-         {token:"string",foreground:"2AA198"},{token:"number",foreground:"D33682"},
-         {token:"type",foreground:"268BD2"},{token:"function",foreground:"B58900"}
-       ],
-       colors:{
-         "editor.background":"FDF6E3","editor.foreground":"586E75","editorCursor.foreground":"268BD2",
-         "editorLineNumber.foreground":"93A1A1","editorLineNumber.activeForeground":"586E75",
-         "editor.lineHighlightBackground":"F7F0DD","editor.selectionBackground":"EEE8D5",
-         "editor.inactiveSelectionBackground":"E5DEC9","editorIndentGuide.background":"E6DFCC",
-         "editorIndentGuide.activeBackground":"B7B0A0","editorGutter.background":"FDF6E3",
-         "editorWidget.background":"EEE8D5","editorWidget.border":"D6CFB9",
-         "editorSuggestWidget.background":"EEE8D5","editorSuggestWidget.selectedBackground":"D6CFB9",
-         "minimap.background":"FDF6E3","minimapSlider.background":"93A1A155",
-         "minimapSlider.hoverBackground":"268BD255","scrollbarSlider.background":"93A1A155"
-       }
-     },
-     "local-github":{
-       base:"vs",inherit:true,
-       rules:[
-         {token:"comment",foreground:"6E7781"},{token:"keyword",foreground:"CF222E"},
-         {token:"string",foreground:"0A3069"},{token:"number",foreground:"0550AE"},
-         {token:"type",foreground:"8250DF"},{token:"function",foreground:"8250DF"}
-       ],
-       colors:{
-         "editor.background":"FFFFFF","editor.foreground":"24292F","editorCursor.foreground":"0969DA",
-         "editorLineNumber.foreground":"8C959F","editorLineNumber.activeForeground":"24292F",
-         "editor.lineHighlightBackground":"F6F8FA","editor.selectionBackground":"B6D7FF",
-         "editor.inactiveSelectionBackground":"DCEBFA","editorIndentGuide.background":"D8DEE4",
-         "editorIndentGuide.activeBackground":"8C959F","editorGutter.background":"FFFFFF",
-         "editorWidget.background":"F6F8FA","editorWidget.border":"D0D7DE",
-         "editorSuggestWidget.background":"FFFFFF","editorSuggestWidget.selectedBackground":"D8DEE4",
-         "minimap.background":"FFFFFF","minimapSlider.background":"8C959F44",
-         "minimapSlider.hoverBackground":"0969DA44","scrollbarSlider.background":"8C959F44"
-       }
-     },
-     "local-paper":{
-       base:"vs",inherit:true,
-       rules:[
-         {token:"comment",foreground:"8A8175"},{token:"keyword",foreground:"7B3FA1"},
-         {token:"string",foreground:"567D46"},{token:"number",foreground:"B05A00"},
-         {token:"type",foreground:"276B7C"},{token:"function",foreground:"9B4DCA"}
-       ],
-       colors:{
-         "editor.background":"F4F1EA","editor.foreground":"34312D","editorCursor.foreground":"9B4DCA",
-         "editorLineNumber.foreground":"9A938A","editorLineNumber.activeForeground":"34312D",
-         "editor.lineHighlightBackground":"ECE8E0","editor.selectionBackground":"DDD4C4",
-         "editor.inactiveSelectionBackground":"E5E0D7","editorIndentGuide.background":"D8D2C7",
-         "editorIndentGuide.activeBackground":"9A938A","editorGutter.background":"F4F1EA",
-         "editorWidget.background":"EBE7DF","editorWidget.border":"CBC4B7",
-         "editorSuggestWidget.background":"F4F1EA","editorSuggestWidget.selectedBackground":"DDD4C4",
-         "minimap.background":"F4F1EA","minimapSlider.background":"9A938A44",
-         "minimapSlider.hoverBackground":"9B4DCA44","scrollbarSlider.background":"9A938A44"
-       }
-     }
-   };
-   const hex=(c:string)=>c.startsWith("#")?c:"#"+c;
-   Object.entries(defs).forEach(([name,def]:any)=>{
-     const bg=hex(def.colors?.["editor.background"]||"000000");
-     const mini=hex(def.colors?.["minimap.background"]||bg);
-     def.colors={
-       ...(def.colors||{}),
-       "editorError.background":bg,"editorError.foreground":hex(def.colors?.["editor.foreground"]||bg),"editorError.border":bg,
-       "editorWarning.background":bg,"editorWarning.foreground":hex(def.colors?.["editor.foreground"]||bg),"editorWarning.border":bg,
-       "editorInfo.background":bg,"editorInfo.foreground":hex(def.colors?.["editor.foreground"]||bg),"editorInfo.border":bg,
-       "editorHint.background":bg,"editorHint.foreground":hex(def.colors?.["editor.foreground"]||bg),"editorHint.border":bg,
-       "editorOverviewRuler.errorForeground":bg,"editorOverviewRuler.warningForeground":bg,"editorOverviewRuler.infoForeground":bg,
-       "editorOverviewRuler.bracketMatchForeground":bg,
-       "editorMarkerNavigationError.headerBackground":bg,"editorMarkerNavigationWarning.headerBackground":bg,"editorMarkerNavigationInfo.headerBackground":bg,
-       "minimap.errorHighlight":mini,"minimap.warningHighlight":mini,"minimap.infoHighlight":mini,"minimap.selectionHighlight":mini,"minimap.findMatchHighlight":mini,
-       "minimapGutter.deletedBackground":mini,"minimapGutter.modifiedBackground":mini,"minimapGutter.addedBackground":mini
-     };
-     for(const k of Object.keys(def.colors))def.colors[k]=hex(String(def.colors[k]));
-     monaco.editor.defineTheme(name,def);
-   });
- };
+
+
+ function buildCommands():Cmd[]{
+   const c=(group:string,label:string,run:()=>void,hint?:string):Cmd=>({id:group+label,group,label,run,hint});
+   return [
+     c("File","Open Folder…",()=>void ide?.openFolderDialog?.(),"Ctrl+K Ctrl+O"),
+     c("File","Open File…",()=>void ide?.openFileDialog?.(),"Ctrl+O"),
+     c("File","New File…",()=>startCreate("file")),
+     c("File","Save",()=>void saveActive(false),"Ctrl+S"),
+     c("File","Save All",()=>saveAllDirty()),
+     c("File","Toggle Auto Save",()=>setAutoSave(!autoSave)),
+     c("View","Toggle Sidebar",()=>setSidebar(v=>!v),"Ctrl+B"),
+     c("View","Toggle Terminal",()=>setBottom(v=>!v),"Ctrl+J"),
+     c("View","Toggle AI Panel",()=>setAiPanel(v=>!v),"Ctrl+Shift+A"),
+     c("View","Zen Mode",()=>setZen(true),"Ctrl+Shift+Z"),
+     c("View","Show Badges & Progress",()=>act("show-badges")),
+     c("View","Search in Files",()=>act("search-files"),"Ctrl+Shift+F"),
+     c("Run","Run Current File",()=>act("run-file"),"Ctrl+F5"),
+     c("Live Server",live.running?"Stop Live Server":"Go Live",()=>act("toggle-live-server"),"Alt+L"),
+     c("Live Server","Open Preview Pane",()=>setPreviewOpen(true)),
+     c("Editor","Format Document",()=>void formatDocument(true),"Ctrl+Shift+I"),
+     c("Editor","Toggle Word Wrap",()=>setPref("wordWrap",prefs.wordWrap==="on"?"off":"on")),
+     c("Editor","Increase Font Size",()=>setPref("fontSize",Math.min(32,prefs.fontSize+1))),
+     c("Editor","Decrease Font Size",()=>setPref("fontSize",Math.max(9,prefs.fontSize-1))),
+     c("Help","Privacy Policy",()=>setLegalDoc("privacy")),
+     c("Help","Terms and Conditions",()=>setLegalDoc("terms")),
+     c("Settings","Open Settings",()=>{setActivity("settings");setSidebar(true);}),
+     ...themes.map(t=>c("Theme",t.name,()=>setThemeId(t.id)))
+   ];
+ }
 
  return <div className={zen?"app zen":"app"}>
   <BackgroundLayer bg={bg}/>
   {!zen&&<header className="titlebar">
    <div className="brand">◈ RYN</div><div className="workspace">{workspaceName}</div>
    <div className="top-actions">
+    <div className="autosave-toggle" title="Auto Save: saves your files automatically when you stop typing"><Switch checked={autoSave} onChange={setAutoSave} label="Auto Save"/></div>
+    <button title="Command Palette (Ctrl+Shift+P)" onClick={()=>act("command-palette")}><Command size={16}/></button>
+    <button title={active?.language==="html"?"Preview in Live Server":"Run current file (Ctrl+F5)"} className="run-btn" onClick={()=>act("run-file")}><Play size={15}/></button>
+    <button title={live.running?`Live Server on port ${live.port} - click to stop (Alt+L)`:"Go Live: preview HTML, CSS and JS (Alt+L)"} className={live.running?"golive on":"golive"} onClick={()=>act("toggle-live-server")}><Radio size={15}/><span>{live.running?`Port ${live.port}`:"Go Live"}</span></button>
     <button title="Toggle Sidebar (Ctrl+B)" onClick={()=>setSidebar(v=>!v)}><PanelLeft size={16}/></button>
-    <button title="Claude (Ctrl+Shift+A)" onClick={()=>setAiPanel(v=>!v)}><Sparkles size={16}/></button>
+    <button title="AI panel (Ctrl+Shift+A)" onClick={()=>setAiPanel(v=>!v)}><Sparkles size={16}/></button>
     <button title="Toggle Terminal (Ctrl+J)" onClick={()=>setBottom(v=>!v)}><TerminalSquare size={16}/></button>
-    <label className="theme-picker" title="Color Theme — choose an editor + UI theme"><Palette size={15}/><select value={themeId} onChange={e=>setThemeId(e.target.value)}>{themes.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+    <label className="theme-picker" title="Color Theme — choose an editor + UI theme"><Palette size={15}/><select value={themeId} onChange={e=>setThemeId(e.target.value)}>{["Dark","Light"].map(g=><optgroup key={g} label={g}>{themes.filter(t=>t.group===g).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</optgroup>)}</select></label>
     <button title="Background photos" onClick={()=>{setActivity("ai");setSidebar(true)}}><ImageIcon size={16}/></button>
     <button title="Zen Mode (Ctrl+Shift+Z)" onClick={()=>setZen(true)}><Maximize2 size={16}/></button>
     <button title="Save" onClick={()=>saveActive(false)}><Save size={16}/></button>
     <button title="Settings" onClick={()=>{setActivity("settings");setSidebar(true)}}><Settings size={16}/></button>
    </div>
   </header>}
-  <div className="body">
+  <div className="body" ref={bodyRef} style={{"--side-w":sidebarW+"px","--ai-w":aiW+"px"} as React.CSSProperties}>
    {!zen&&<aside className="activity">
-    {[[Files,"explorer"],[Search,"search"],[GitBranch,"git"],[Bug,"debug"],[Boxes,"extensions"],[ImageIcon,"ai"],[Plug,"mcp"],[Settings,"settings"]].map(([Icon,key]:any)=><button key={key} className={activity===key?"active":""} onClick={()=>{setActivity(key);setSidebar(true)}} title={key}><Icon size={21}/></button>)}
+    {[[Files,"explorer"],[Search,"search"],[GitBranch,"git"],[Bug,"debug"],[Boxes,"extensions"],[ImageIcon,"ai"],[Plug,"mcp"],[Trophy,"badges"],[Settings,"settings"]].map(([Icon,key]:any)=><button key={key} className={activity===key?"active":""} onClick={()=>{setActivity(key);setSidebar(true)}} title={({explorer:"Explorer",search:"Search in Files (Ctrl+Shift+F)",git:"Source Control",debug:"Run",extensions:"Extensions",ai:"Appearance & themes",mcp:"MCP (connect AI apps)",badges:"Badges & progress",settings:"Settings"} as any)[key]||key}><Icon size={21}/></button>)}
    </aside>}
    {!zen&&sidebar&&<aside className="sidebar">
     {activity==="explorer"&&<><div className="side-head">EXPLORER</div>
@@ -822,18 +918,49 @@ function App(){
         {createError&&<div className="create-error">{createError}</div>}
         <Tree nodes={tree} depth={0} active={active} selectedFolder={selectedFolder} expanded={expanded} nodeKey={nodeKey} onActivate={activateNode}/>
       </>}</>}
-    {activity==="search"&&<><div className="side-head">SEARCH</div><input className="search" placeholder="Search files..." value={query} onChange={e=>setQuery(e.target.value)}/>{files.filter(f=>f.name.toLowerCase().includes(query.toLowerCase())).map(f=><div key={f.filePath||f.name} className="result" onClick={()=>activateNode(f)}>{f.name}</div>)}</>}
-    {activity==="git"&&<><div className="side-head">SOURCE CONTROL</div><div className="git-state">● Changes</div><div className="result">M {active?.name||"main.py"}</div><button className="primary">Commit</button></>}
-    {activity==="debug"&&<><div className="side-head">RUN & DEBUG</div><button className="primary"><Play size={14}/> Run current file</button><div className="hint">Configure launch.json for custom debug targets.</div></>}
+    {activity==="search"&&<SearchPanel root={workspaceRoots[0]||workspaceRoot} focusToken={searchFocus} onSearched={()=>trackerRef.current?.count("searches")} onOpen={(rel,line,col)=>{const root=(workspaceRoots[0]||workspaceRoot).replace(/\\/g,"/").replace(/\/$/,"");void openPath(root+"/"+rel,line,col);}}/>}
+    {activity==="git"&&<><div className="side-head">SOURCE CONTROL <span className="explorer-actions"><button title="Refresh" onClick={()=>void refreshGit()}><RefreshCw size={14}/></button></span></div>
+      {!workspaceRoot&&<div className="hint">Open a folder to see its Git changes.</div>}
+      {workspaceRoot&&gitInfo&&!gitInfo.repo&&<div className="hint">{gitInfo.error||"This folder is not a Git repository. Run git init in the terminal to start one."}</div>}
+      {gitInfo?.repo&&<>
+        <div className="git-state">● {gitInfo.branch} · {gitInfo.changes.length} change{gitInfo.changes.length===1?"":"s"}</div>
+        <textarea className="commit-msg" rows={2} placeholder="Commit message" value={commitMsg} onChange={e=>setCommitMsg(e.target.value)}/>
+        <button className="primary" disabled={!commitMsg.trim()||!gitInfo.changes.length||!!gitBusy} onClick={()=>void commitAll()}>Commit all changes</button>
+        {gitBusy&&<div className="hint">{gitBusy}</div>}
+        {gitInfo.changes.map((c:any)=><div key={c.path} className="result git-row" title={c.path} onClick={()=>{const r=workspaceRoot.replace(/\\/g,"/").replace(/\/$/,"");void openPath(r+"/"+c.path.replace(/ -> .*$/,""));}}><b className={"gs gs-"+c.status[0]}>{c.status}</b><span>{c.path}</span></div>)}
+      </>}</>}
+    {activity==="debug"&&<><div className="side-head">RUN</div><button className="primary" onClick={()=>act("run-file")}><Play size={14}/> Run current file</button><div className="hint">Runs Python, JavaScript, TypeScript, Go, Java, PHP and shell scripts in the terminal. For HTML, it opens the Live Server preview.</div><button className="primary" onClick={()=>act("toggle-live-server")}><Radio size={14}/> {live.running?"Stop Live Server":"Go Live"}</button></>}
     {activity==="extensions"&&<><div className="side-head">EXTENSIONS</div><input className="search" placeholder="Search extensions" value={extensionQuery} onChange={e=>setExtensionQuery(e.target.value)}/><div className="extension-settings"><label><input type="checkbox" checked={formatOnSave} onChange={e=>setFormatOnSave(e.target.checked)}/> Format On Save</label></div>{extensions.filter(x=>(x.name+" "+x.publisher+" "+x.description).toLowerCase().includes(extensionQuery.toLowerCase())).map(x=><div key={x.id} className={x.id==="prettier"?"extension extension-featured":"extension"}><Boxes size={16}/><span><b>{x.name}</b><small>{x.publisher} · {x.description}</small>{x.id==="prettier"&&<small className="extension-status">{x.enabled?"Enabled · Ctrl+Shift+I formats the current file":"Disabled"}</small>}</span>{x.id==="prettier"&&<button className="extension-toggle" onClick={()=>setPrettierEnabled(v=>!v)}>{x.enabled?"Disable":"Enable"}</button>}</div>)}</>}
-    {activity==="settings"&&<SettingsView info={envInfo} tools={envTools} loading={envLoading} overrides={toolOverrides} onRefresh={()=>loadEnvironment()} onOverride={(id:string,v:string)=>{const n=setToolOverride(id,v);void loadEnvironment(n);}} onCopy={(t:string)=>(window as any).ide?.copyText?.(t)} onReveal={(p:string)=>(window as any).ide?.reveal?.(p)} formatOnSave={formatOnSave} setFormatOnSave={setFormatOnSave} autoSave={autoSave}/>}
+    {activity==="settings"&&<SettingsView info={envInfo} tools={envTools} loading={envLoading} overrides={toolOverrides} onRefresh={()=>loadEnvironment()} onOverride={(id:string,v:string)=>{const n=setToolOverride(id,v);void loadEnvironment(n);}} onCopy={(t:string)=>(window as any).ide?.copyText?.(t)} onReveal={(p:string)=>(window as any).ide?.reveal?.(p)} extras={<SettingsExtras prefs={prefs} setPref={setPref} resetPrefs={resetPrefs} autoSave={autoSave} setAutoSave={setAutoSave} formatOnSave={formatOnSave} setFormatOnSave={setFormatOnSave} onShowLegal={setLegalDoc} onResetProgress={()=>{if(confirm("Erase all badges, streaks and activity history? This cannot be undone.")){const fresh=new ProgressTracker(emptyProgress(),{onUnlock:b=>setToasts(l=>[...l,{key:Date.now()+Math.random(),badge:b}]),onSave:d=>{try{ide?.progressSave?.(d);}catch{}}});fresh.flush();trackerRef.current=fresh;setTracker(fresh);}}} onForgetSession={()=>{if(confirm("Forget the last folder, open tabs and recent folders?")){ide?.sessionSave?.({workspace:null,recentFolders:[]});recentRef.current=[];setRecentFolders([]);}}}/>}/>}
+    {activity==="badges"&&<BadgesPanel tracker={tracker}/>}
     {activity==="mcp"&&<McpPanel follow={mcpFollow} setFollow={setMcpFollow} workspaceRoot={workspaceRoot}/>}
     {activity==="ai"&&<AISettings bg={bg} themeId={themeId} setThemeId={setThemeId}/>}
    </aside>}
+   {!zen&&sidebar&&<div className="v-resize" onMouseDown={startSideResize} onDoubleClick={()=>{setSidebarW(245);try{localStorage.removeItem("ryn-sidebar-w");}catch{}}} title="Drag to resize · double-click to reset"/>}
    <main className="main">
     <div className="tabs">{open.map(f=><button key={f.name+String(f.filePath)} className={active===f?"tab active-tab":"tab"} onClick={()=>setActive(f)}><FileCode2 size={14}/>{f.name}{isDirty(f)&&<i className="dirty-dot" title="Unsaved changes">●</i>}<span onClick={(e)=>{e.stopPropagation();const rem=open.filter(x=>x!==f);setOpen(rem);if(active===f)setActive(rem[rem.length-1]||null)}}>×</span></button>)}</div>
-    <div className="editor"><AiPresence/><Editor beforeMount={(monaco:any)=>{disableMonacoDiagnostics(monaco);defineThemes(monaco)}} onMount={(editor:any,monaco:any)=>{editorRef.current=editor;clearMonacoMarkers(monaco,editor.getModel());editor.onDidChangeModel(()=>clearMonacoMarkers(monaco,editor.getModel()));}} theme={currentTheme.monaco} language={active?.language||"plaintext"} value={active?.content||""} onChange={updateContent} options={{fontSize:14,lineHeight:22,minimap:{enabled:false},automaticLayout:true,tabSize:2,wordWrap:"off",smoothScrolling:true,renderLineHighlight:"line",renderValidationDecorations:"off",cursorBlinking:"smooth",cursorSmoothCaretAnimation:"on",padding:{top:10,bottom:10},scrollBeyondLastLine:false,bracketPairColorization:{enabled:true},guides:{bracketPairs:true,highlightActiveBracketPair:true,indentation:true},fontLigatures:true,stickyScroll:{enabled:true},overviewRulerLanes:0,overviewRulerBorder:false,hideCursorInOverviewRuler:true,renderWhitespace:"selection",scrollbar:{verticalScrollbarSize:10,horizontalScrollbarSize:10},glyphMargin:false,lineDecorationsWidth:12}}/></div>
-    {bottom&&!zen&&<div className="terminal-resize" onMouseDown={startTerminalResize} title="Drag to resize terminal"/>}
+    <div className="editor-row">
+     <div className="editor"><AiPresence/>
+      {active?<Suspense fallback={<div className="editor-loading"><i/>Loading editor…</div>}><Editor
+        path={active.filePath?"file:///"+active.filePath.replace(/\\/g,"/").replace(/^\/+/,""):"memory:///"+encodeURIComponent(active.name)}
+        keepCurrentModel
+        beforeMount={(monaco:any)=>{disableMonacoDiagnostics(monaco);registerThemes(monaco)}}
+        onMount={(editor:any,monaco:any)=>{
+          editorRef.current=editor;clearMonacoMarkers(monaco,editor.getModel());
+          editor.onDidChangeModel(()=>clearMonacoMarkers(monaco,editor.getModel()));
+          editor.onKeyDown(()=>trackerRef.current?.keyPressed());
+          editor.onDidPaste(()=>trackerRef.current?.keyPressed());
+          editor.onDidChangeCursorPosition((e:any)=>cursorListeners.forEach(f=>f(e.position.lineNumber,e.position.column)));
+        }}
+        theme={currentTheme.monaco} language={active.language||"plaintext"} value={active.content||""} onChange={updateContent} options={monacoOptions}/></Suspense>
+      :<WelcomeScreen tracker={tracker} hasFolder={!!workspaceRoot} recent={recentFolders}
+        onOpenFolder={()=>void ide?.openFolderDialog?.()} onNewFile={()=>startCreate("file")}
+        onOpenRecent={p=>void ide?.openFolderPath?.(p)} onBadges={()=>act("show-badges")}/>}
+     </div>
+     {previewOpen&&<LivePreview state={live} path={previewPath} onPath={setPreviewPath} logs={liveLogs} onClearLogs={()=>setLiveLogs([])}
+        onStop={()=>void stopLive()} onClose={()=>setPreviewOpen(false)} onOpenExternal={u=>ide?.openExternal?.(u)} width={previewWidth} onResizeStart={startPreviewResize}/>}
+    </div>
+    {bottom&&!zen&&<div className="terminal-resize" onMouseDown={startTerminalResize} onDoubleClick={()=>setTerminalHeight(220)} title="Drag to resize terminal · double-click to reset"/>}
     <div className="bottom" style={{height:terminalHeight,display:(!zen&&bottom)?"flex":"none"}}>
       <div className="bottom-head"><span><button className={termTab==="shell"?"term-tab on":"term-tab"} onClick={()=>setTermTab("shell")}><TerminalSquare size={14}/> TERMINAL</button><button className={(termTab==="ai"?"term-tab on":"term-tab")+(aiRun?" live":"")} onClick={()=>setTermTab("ai")}><Sparkles size={13}/> AI TERMINAL</button> <small>{termTab==="shell"?terminalCwd||workspaceRoot||"Home folder":aiRun?"running…":""}</small></span><span className="panel-actions">
         {aiRun&&<button className="stop-run" onClick={()=>(window as any).ide.aiRunStop(aiRun)} title="Stop the AI command">■ Stop</button>}
@@ -844,9 +971,14 @@ function App(){
       <TerminalPane terminalId={terminalId} visible={!zen&&bottom&&termTab==="shell"} height={terminalHeight} themeKind={currentTheme.kind} colors={termColors} transparent={bgOn} onExit={(id)=>{if(id===terminalIdRef.current){setTerminalId(null);terminalStarted.current=false;}}}/>
     </div>
    </main>
-   {!zen&&<ClaudePanel hidden={!aiPanel} workspaceKey={workspaceRoots.join("|")||workspaceRoot} onClose={()=>setAiPanel(false)}/>}
+   {!zen&&aiPanel&&<div className="v-resize" onMouseDown={startAiResize} onDoubleClick={()=>{setAiW(340);try{localStorage.removeItem("ryn-ai-w");}catch{}}} title="Drag to resize · double-click to reset"/>}
+   {!zen&&<ClaudePanel hidden={!aiPanel||aiProvider!=="claude"} workspaceKey={workspaceRoots.join("|")||workspaceRoot} onClose={()=>setAiPanel(false)} onSwitch={()=>setAiProvider("localgpt")} onPrompt={()=>trackerRef.current?.count("aiPrompts")}/>}
+   {!zen&&<LocalGptPanel hidden={!aiPanel||aiProvider!=="localgpt"} onClose={()=>setAiPanel(false)} onSwitch={()=>setAiProvider("claude")} onPrompt={()=>trackerRef.current?.count("aiPrompts")}/>}
   </div>
-  {!zen&&<footer><span>{workspaceRoot?"main":"No Folder"}</span><span>{active?.name||"No file"}</span><span>UTF-8</span><span>Spaces: 2</span><span>{currentTheme.name}</span><span>Prettier: {prettierEnabled?"On":"Off"}</span><span style={{cursor:"pointer"}} onClick={()=>setAiPanel(v=>!v)}>Claude</span></footer>}
+  {!zen&&<footer><span>{gitInfo?.repo?"⎇ "+gitInfo.branch:workspaceRoot?"No Git":"No Folder"}</span><span>{active?.name||"No file"}</span><CursorStatus/><span>Spaces: {prefs.tabSize}</span><span>{currentTheme.name}</span><span className="chip" style={{cursor:"pointer"}} title="Auto Save" onClick={()=>setAutoSave(!autoSave)}>Auto Save: {autoSave?"On":"Off"}</span><span>Prettier: {prettierEnabled?"On":"Off"}</span><span className="chip" style={{cursor:"pointer"}} title={live.running?"Stop Live Server":"Go Live"} onClick={()=>act("toggle-live-server")}><Radio size={11}/> {live.running?`Port ${live.port}`:"Go Live"}</span><ProgressChip tracker={tracker} onClick={()=>act("show-badges")}/><span style={{cursor:"pointer"}} onClick={()=>setAiPanel(v=>!v)}>{aiProvider==="claude"?"Claude":"LocalGPT"}</span></footer>}
+  {palette&&<CommandPalette mode={palette} files={quickFiles} recent={paletteRecent} commands={paletteCommands} onClose={()=>setPalette(null)} onPickFile={d=>{const abs=quickMap.current.get(d);if(abs)void openPath(abs);}}/>}
+  {legalDoc&&<LegalModal doc={legalDoc} firstRun={legalFirstRun} onClose={()=>setLegalDoc(null)} onAccept={acceptLegal} onDecline={()=>void ide?.quitApp?.()}/>}
+  <BadgeToasts toasts={toasts} onDismiss={k=>setToasts(l=>l.filter(t=>t.key!==k))} onOpen={()=>act("show-badges")}/>
  </div>
 }
 
@@ -874,6 +1006,7 @@ function SettingsView(p:any){
  const row=(k:string,v:any)=><div className="kv" key={k}><span>{k}</span><b title={String(v)}>{String(v)}</b></div>;
  return <>
   <div className="side-head">SETTINGS <span className="explorer-actions"><button title="Re-scan this computer" onClick={p.onRefresh}><RefreshCw size={14} className={p.loading?"spin":""}/></button></span></div>
+  {p.extras}
   <div className="set-title">This computer</div>
   {!info&&<div className="hint">{p.loading?"Scanning…":"Open the desktop app to see system details."}</div>}
   {info&&<div className="kvs">
@@ -903,12 +1036,20 @@ function SettingsView(p:any){
   </div>)}
   {info&&<><div className="set-title" onClick={()=>setShowPath(v=>!v)} style={{cursor:"pointer"}}>{showPath?"▾":"▸"} PATH entries <small>{info.pathEntries.length}</small></div>
   {showPath&&<div className="pathlist">{info.pathEntries.map((x:string,i:number)=><div key={i} title={x}>{x}</div>)}</div>}</>}
-  <div className="set-title">Editor</div>
-  <div className="extension-settings"><label><input type="checkbox" checked={p.formatOnSave} onChange={e=>p.setFormatOnSave(e.target.checked)}/> Format on save (Prettier)</label></div>
-  <div className="hint">Auto save: {p.autoSave?"On":"Off"} (File menu). Themes are under the picture icon.</div>
  </>
 }
 function AISettings(p:any){
- return <><div className="side-head">APPEARANCE</div><div className="hint">Claude's key and access settings are in the Claude panel on the right.</div><div className="theme-section"><label>Color Theme</label><div className="theme-grid">{themes.map(t=><button key={t.id} className={p.themeId===t.id?"theme-card selected":"theme-card"} onClick={()=>p.setThemeId(t.id)}>{t.name}</button>)}</div></div><BackgroundSettings bg={p.bg}/><div className="hint">Ctrl+B sidebar · Ctrl+J terminal · Ctrl+Shift+A Claude · Ctrl+K Z Zen Mode.</div></>
+ return <><div className="side-head">APPEARANCE</div><div className="hint">Claude's key and access settings are in the Claude panel on the right.</div>
+  {["Dark","Light"].map(g=><div key={g} className="theme-section"><label>{g} themes</label><div className="theme-grid">{themes.filter(t=>t.group===g).map(t=>{const v=themeVars[t.id];return <button key={t.id} className={p.themeId===t.id?"theme-card selected":"theme-card"} onClick={()=>p.setThemeId(t.id)} title={t.name}>
+    <span className="swatch" style={{background:v["--bg"]}}><i style={{background:v["--accent"]}}/><i style={{background:v["--text"]}}/><i style={{background:v["--muted"]}}/></span>{t.name}</button>;})}</div></div>)}
+  <BackgroundSettings bg={p.bg}/><div className="hint">Ctrl+B sidebar · Ctrl+J terminal · Ctrl+P go to file · Ctrl+Shift+P commands · Alt+L Go Live · Ctrl+K Z Zen Mode.</div></>
+}
+
+// Line/column in the status bar. It listens to the editor directly, so moving the cursor never re-renders the whole app.
+const cursorListeners=new Set<(line:number,col:number)=>void>();
+function CursorStatus(){
+ const [pos,setPos]=useState<[number,number]>([1,1]);
+ useEffect(()=>{const f=(l:number,c:number)=>setPos([l,c]);cursorListeners.add(f);return()=>{cursorListeners.delete(f);};},[]);
+ return <span>Ln {pos[0]}, Col {pos[1]}</span>;
 }
 export default App;

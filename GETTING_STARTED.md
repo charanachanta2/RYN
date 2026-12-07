@@ -228,3 +228,7 @@ RYN currently supports:
 For product details and architecture, see [ABOUT.md](ABOUT.md).
 
 **RYN — Think. Build. Create.**
+## Quick tips
+- Toggle Auto Save from the title bar. Default is Off; to default to On change `autoSave` in the session defaults in `electron/main.cjs`.
+- Go Live: open an HTML file, press Alt+L.
+- Badges: Help > Badges or the trophy icon in the sidebar.

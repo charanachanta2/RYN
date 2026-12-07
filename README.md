@@ -63,6 +63,16 @@ Use supported assistants with their existing accounts and available free or paid
 
 Use the built-in Claude panel to interact with your project directly inside RYN. This currently requires your own Anthropic API key, and API usage is billed separately.
 
+### Ask LocalGPT (questions only)
+
+The panel's **LocalGPT** button switches to a chat with your own LocalGPT. Create an API key in LocalGPT under **API keys** (give it the Chat permission), paste it into the panel's settings and ask. The key is stored encrypted on your PC.
+
+This is for questions only: LocalGPT sees what you type, never your files, and it cannot change anything or run commands. Use the Claude panel for work on your project.
+
+### Let LocalGPT save files here
+
+LocalGPT can write a reply into the open folder ("write a script in RYN, save it as app.py"). Sign in to RYN with your LocalGPT account, then in the plug panel turn on **Enable MCP server** and **Allow creating, editing and deleting files**. Every change is backed up and can be restored.
+
 **2. Bring your own AI assistant**
 
 Connect compatible external AI applications through RYN's MCP server. Use your existing provider accounts and supported subscription features.
@@ -123,3 +133,16 @@ You choose your tools, your AI assistants, your models and how much access they 
 Built with curiosity. Designed for developers.
 
 **RYN — Think. Build. Create.**
+## What's new
+
+- **Auto Save toggle** in the title bar and File menu (On/Off, remembered between launches).
+- **Reopens your last folder**, open tabs and active file on start. Open Recent includes folders.
+- **Much faster startup**: the editor and heavy modules load on demand; the window appears almost instantly.
+- **29 themes** (dark and light) plus an accent colour override, and many editor settings (font, ligatures, sticky scroll, bracket colours, cursor style and more).
+- **Command Palette** (Ctrl+Shift+P), **Go to File** (Ctrl+P), **Search in Files** (Ctrl+Shift+F), real **Git** status and commit, and **Run Current File** (Ctrl+F5).
+- **Go Live** (Alt+L): local live server for HTML/CSS/JS with auto reload, CSS hot-swap, unsaved-edit preview, device sizes and a console drawer. Bound to 127.0.0.1 only.
+- **Badges and levels**: 35 badges across Bronze, Silver, Gold, Platinum and Diamond. Code on 7 days in a row for the Beginner badge, 30 for Dedicated, 100 for Unstoppable. Progress stays on your computer.
+- **Privacy Policy and Terms** (Help menu, and shown once on first run).
+- **No sign-in for RYN.** Sign-in exists only inside the optional LocalGPT panel.
+
+Legal text lives in `src/legal.ts` (single source of truth). It is a template: have a lawyer review it and fill in your contact details before release.
